@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}BuildSpace | Connections{% endblock %}
+{% block content %}
+<section class="page-head">
+    <div>
+        <p class="eyebrow">Professional network</p>
+        <h1>Grow your developer circle.</h1>
+        <p>Connection requests turn BuildSpace from a posting board into a real collaboration network you can keep building with after the hackathon.</p>
+    </div>
+    <div class="quick-actions">
+        <a class="btn btn-primary" href="{{ url_for('developers') }}">Discover developers</a>
+    </div>
+</section>
+
+<div class="connections-grid">
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h2>Incoming requests</h2>
+            <span class="chip">{{ incoming_requests|length }}</span>
+        </div>
+        {% for request in incoming_requests %}
+            <article class="list-card">
+                <div class="card-head">
+                    <div>
+                        <h4>{{ request.name }}</h4>
+                        <small>@{{ request.username }}</small>
+                    </div>
+                    <span class="chip">Pending</span>
+                </div>
+                <p>{{ request.bio or 'Excited to collaborate with new builders.' }}</p>
+                <div class="tag-row">
+                    {% for tag in request.skills|tags %}
+                        <span class="tag">{{ tag }}</span>
+                    {% endfor %}
+                </div>
+                <div class="card-actions">
+                    <form method="post" action="{{ url_for('accept_connection_request', request_id=request.id) }}">
+                        <button type="submit" class="btn btn-primary">Accept</button>
+                    </form>
+                    <form method="post" action="{{ url_for('reject_connection_request', request_id=request.id) }}">
+                        <button type="submit" class="btn btn-secondary">Decline</button>
+                    </form>
+                </div>
+            </article>
+        {% else %}
+            <p class="empty-state">No incoming requests yet.</p>
+        {% endfor %}
+    </section>
+
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h2>Active connections</h2>
+            <span class="chip subtle">{{ connections|length }}</span>
+        </div>
+        {% for person in connections %}
+            <article class="list-card">
+                <div class="card-head">
+                    <div>
+                        <h4>{{ person.name }}</h4>
+                        <small>@{{ person.username }}</small>
+                    </div>
+                    <span class="chip">Connected</span>
+                </div>
+                <p>{{ person.bio or 'Building quietly and consistently.' }}</p>
+                <div class="tag-row">
+                    {% for tag in person.skills|tags %}
+                        <span class="tag">{{ tag }}</span>
+                    {% endfor %}
+                </div>
+                <small>Connected through BuildSpace</small>
+            </article>
+        {% else %}
+            <p class="empty-state">No accepted connections yet. Start with suggested people.</p>
+        {% endfor %}
+    </section>
+</div>
+
+<div class="connections-grid">
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h2>Sent requests</h2>
+            <span class="chip subtle">{{ outgoing_requests|length }}</span>
+        </div>
+        {% for request in outgoing_requests %}
+            <article class="list-card">
+                <div class="card-head">
+                    <div>
+                        <h4>{{ request.name }}</h4>
+                        <small>@{{ request.username }}</small>
+                    </div>
+                    <span class="chip subtle">Awaiting response</span>
+                </div>
+                <p>{{ request.bio or 'Likely evaluating your request.' }}</p>
+                <div class="tag-row">
+                    {% for tag in request.interests|tags %}
+                        <span class="tag">{{ tag }}</span>
+                    {% endfor %}
+                </div>
+            </article>
+        {% else %}
+            <p class="empty-state">No outgoing requests right now.</p>
+        {% endfor %}
+    </section>
+
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h2>Suggested people</h2>
+            <a href="{{ url_for('developers') }}">Full directory</a>
+        </div>
+        {% for person in suggested_people %}
+            {% if person.connection_state == 'none' %}
+                <article class="list-card">
+                    <div class="card-head">
+                        <div>
+                            <h4>{{ person.name }}</h4>
+                            <small>@{{ person.username }}</small>
+                        </div>
+                        <span class="chip subtle">{{ person.project_count }} projects</span>
+                    </div>
+                    <p>{{ person.bio or 'A promising collaborator for your next build.' }}</p>
+                    <div class="tag-row">
+                        {% for tag in person.skills|tags %}
+                            <span class="tag">{{ tag }}</span>
+                        {% endfor %}
+                    </div>
+                    <form method="post" action="{{ url_for('send_connection_request', user_id=person.id) }}">
+                        <button type="submit" class="btn btn-secondary">Send request</button>
+                    </form>
+                </article>
+            {% endif %}
+        {% else %}
+            <p class="empty-state">No suggestions available yet.</p>
+        {% endfor %}
+    </section>
+</div>
+{% endblock %}

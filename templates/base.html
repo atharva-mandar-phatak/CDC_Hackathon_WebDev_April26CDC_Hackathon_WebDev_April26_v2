@@ -6,7 +6,7 @@
     <title>{% block title %}BuildSpace{% endblock %}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
 </head>
 <body>
@@ -14,8 +14,8 @@
         <header class="site-header">
             <div class="container nav-wrap">
                 <a class="brand" href="{{ url_for('index') }}">
-                    <span class="brand-mark">B</span>
-                    <span>
+                    <span class="brand-mark" aria-hidden="true">B</span>
+                    <span class="brand-copy">
                         <strong>BuildSpace</strong>
                         <small>Developer collaboration platform</small>
                     </span>
@@ -24,6 +24,14 @@
                     {% if current_user %}
                         <a href="{{ url_for('dashboard') }}" class="{{ 'active' if request.endpoint == 'dashboard' else '' }}">Dashboard</a>
                         <a href="{{ url_for('developers') }}" class="{{ 'active' if request.endpoint == 'developers' else '' }}">Developers</a>
+                        {% if current_user['role'] != 'admin' %}
+                            <a href="{{ url_for('connections') }}" class="{{ 'active' if request.endpoint == 'connections' else '' }}">
+                                Connections
+                                {% if pending_requests %}
+                                    <span class="nav-badge">{{ pending_requests }}</span>
+                                {% endif %}
+                            </a>
+                        {% endif %}
                         <a href="{{ url_for('projects') }}" class="{{ 'active' if request.endpoint == 'projects' else '' }}">Projects</a>
                         <a href="{{ url_for('opportunities') }}" class="{{ 'active' if request.endpoint == 'opportunities' else '' }}">Opportunities</a>
                         <a href="{{ url_for('profile') }}" class="{{ 'active' if request.endpoint == 'profile' else '' }}">Profile</a>
@@ -56,10 +64,41 @@
 
         <footer class="site-footer">
             <div class="container footer-row">
-                <p>BuildSpace MVP for the hackathon. Python-first, understandable, and ready to demo.</p>
+                <p>BuildSpace MVP for the hackathon. Python-first, polished for demo, and designed around community.</p>
                 <p>Admin login: <code>admin / admin</code></p>
             </div>
         </footer>
     </div>
+
+    <div class="chatbot-shell" data-chatbot-shell>
+        <button type="button" class="chatbot-toggle" data-chatbot-toggle>
+            <span class="chatbot-toggle-icon">AI</span>
+            <span>
+                <strong>BuildSpace Guide</strong>
+                <small>{% if chatbot_enabled %}Gemini-powered{% else %}Ready for Gemini key{% endif %}</small>
+            </span>
+        </button>
+
+        <section class="chatbot-panel" data-chatbot-panel hidden>
+            <div class="chatbot-head">
+                <div>
+                    <strong>BuildSpace Guide</strong>
+                    <small>{% if chatbot_enabled %}Gemini Flash is active{% else %}Using local guide until API key is added{% endif %}</small>
+                </div>
+                <button type="button" class="chatbot-close" data-chatbot-close>&times;</button>
+            </div>
+            <div class="chatbot-messages" data-chatbot-messages>
+                <article class="chatbot-message chatbot-message-bot">
+                    I can help you navigate the website, find the right section, and explain what to do next.
+                </article>
+            </div>
+            <form class="chatbot-form" data-chatbot-form>
+                <textarea name="message" rows="3" placeholder="Ask where to create a project, how to apply, or where to manage connections." required></textarea>
+                <button type="submit" class="btn btn-primary">Ask guide</button>
+            </form>
+        </section>
+    </div>
+
+    <script src="{{ url_for('static', filename='chatbot.js') }}"></script>
 </body>
 </html>

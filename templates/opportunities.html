@@ -5,7 +5,7 @@
     <div>
         <p class="eyebrow">Opportunity board</p>
         <h1>Post openings, teammate calls, and project roles.</h1>
-        <p>This board helps students discover where they can contribute without hunting across different apps.</p>
+        <p>This board helps students discover where they can contribute without hunting across different apps, and now lets them apply directly with a short pitch.</p>
     </div>
     <form method="get" class="search-bar">
         <input type="text" name="q" value="{{ search }}" placeholder="Search title, category, or skills">
@@ -63,7 +63,54 @@
                         {% endfor %}
                     </div>
                 </div>
-                <small>{{ opportunity.created_at|pretty_time }}</small>
+                <div class="card-actions">
+                    <small>{{ opportunity.created_at|pretty_time }} • {{ opportunity.application_count }} applications</small>
+                    {% if opportunity.posted_by_id == current_user.id %}
+                        <span class="chip subtle">Your opportunity</span>
+                    {% elif opportunity.already_applied %}
+                        <span class="chip">Applied</span>
+                    {% else %}
+                        <span class="chip subtle">Open to applicants</span>
+                    {% endif %}
+                </div>
+
+                {% if opportunity.posted_by_id != current_user.id and not opportunity.already_applied %}
+                    <form method="post" action="{{ url_for('apply_to_opportunity', opportunity_id=opportunity.id) }}" class="inline-apply-form">
+                        <label>
+                            <span>Why are you a good fit?</span>
+                            <textarea name="message" rows="3" placeholder="Share your skills, interest, and how you can help this opportunity." required></textarea>
+                        </label>
+                        <button type="submit" class="btn btn-secondary">Apply now</button>
+                    </form>
+                {% endif %}
+
+                {% if opportunity.posted_by_id == current_user.id %}
+                    <div class="application-review-block">
+                        <div class="card-head">
+                            <h3>Applicants</h3>
+                            <span class="chip">{{ applications_by_opportunity.get(opportunity.id, [])|length }}</span>
+                        </div>
+                        {% for application in applications_by_opportunity.get(opportunity.id, []) %}
+                            <article class="list-card">
+                                <div class="card-head">
+                                    <div>
+                                        <h4>{{ application.name }}</h4>
+                                        <small>@{{ application.username }}</small>
+                                    </div>
+                                    <span class="chip subtle">{{ application.status|title }}</span>
+                                </div>
+                                <p>{{ application.message }}</p>
+                                <div class="tag-row">
+                                    {% for tag in application.skills|tags %}
+                                        <span class="tag">{{ tag }}</span>
+                                    {% endfor %}
+                                </div>
+                            </article>
+                        {% else %}
+                            <p class="empty-state">No applications yet for this opportunity.</p>
+                        {% endfor %}
+                    </div>
+                {% endif %}
             </article>
         {% else %}
             <article class="surface empty-card">

@@ -1,20 +1,30 @@
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
 
-from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    def load_dotenv(*_args, **_kwargs):
+        return False
+
 BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
 
 app = Flask(__name__)
 app.config.update(
     SECRET_KEY="buildspace-hackathon-secret",
     DATABASE=str(BASE_DIR / "buildspace.db"),
 )
+
+PUBLIC_FEED_EXCLUDED_TYPES = {"connection_request", "connection_accept", "connection_seed"}
 
 
 def get_db() -> sqlite3.Connection:
@@ -73,6 +83,160 @@ def log_activity(
     db.commit()
 
 
+def get_public_feed(limit: int = 8):
+    placeholders = ",".join("?" for _ in PUBLIC_FEED_EXCLUDED_TYPES)
+    return query_db(
+        f"""
+        SELECT
+            a.*,
+            IFNULL(NULLIF(u.name, ''), u.username) AS actor_name
+        FROM activities a
+        LEFT JOIN users u ON u.id = a.actor_id
+        WHERE a.activity_type NOT IN ({placeholders})
+        ORDER BY a.created_at DESC
+        LIMIT ?
+        """,
+        (*PUBLIC_FEED_EXCLUDED_TYPES, limit),
+    )
+
+
+def gemini_is_configured() -> bool:
+    return bool(os.getenv("GEMINI_API_KEY"))
+
+
+def get_chatbot_system_prompt(user) -> str:
+    return (
+        "You are BuildSpace Guide, a concise and friendly navigation assistant for a Flask web app called BuildSpace. "
+        "Your job is to help users understand what each section of the website does and what they should do next. "
+        "Important routes and uses: "
+        "/dashboard = overview, quick stats, suggested projects, connection requests and community feed. "
+        "/developers = browse developers, search skills, send connection requests. "
+        "/connections = incoming requests, accepted connections, sent requests and suggested people. "
+        "/projects = create projects, browse projects and join existing ones. "
+        "/opportunities = post opportunities and apply to openings with a short message. "
+        "/profile = update bio, skills, interests and personal details. "
+        "/admin/dashboard = admin-only oversight for users, projects, opportunities and platform activity. "
+        "Keep answers short, practical, and specific to this website. "
+        "If asked about technical setup, explain that Gemini API key goes into the .env file as GEMINI_API_KEY. "
+        "If the answer depends on permissions, mention whether the current user is an admin or standard user. "
+        f"Current user role: {user['role'] if user else 'guest'}."
+    )
+
+
+def get_local_chatbot_reply(message: str, user) -> str:
+    lower_message = message.lower()
+    route_hints = [
+        ("dashboard", "Open Dashboard to see your stats, suggested projects, pending requests, and activity."),
+        ("developer", "Go to Developers to search people by skills and send connection requests."),
+        ("connection", "Open Connections to manage incoming requests, accepted contacts, and sent requests."),
+        ("project", "Use Projects to create a new project or join an existing team."),
+        ("opportunit", "Use Opportunities to post openings or apply to one with a short message."),
+        ("profile", "Open Profile to update your bio, skills, interests, and email."),
+        ("admin", "Admin controls are under the Admin dashboard and are available only for the admin account."),
+        ("api", "Add your Gemini API key to the .env file as GEMINI_API_KEY and restart the app."),
+    ]
+    for keyword, reply in route_hints:
+        if keyword in lower_message:
+            return reply
+
+    if user and user["role"] == "admin":
+        return "As admin, your best starting point is the Admin dashboard for moderation, then Projects and Opportunities to verify demo content."
+    if user:
+        return "A good next step is Dashboard for your overview, then Developers or Projects depending on whether you want teammates or want to build."
+    return "Start by creating an account or logging in, then use Dashboard, Developers, Projects, and Opportunities to explore the platform."
+
+
+def get_chatbot_reply(message: str, user) -> str:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    model_name = os.getenv("GEMINI_MODEL", "gemini-3-flash-preview").strip() or "gemini-3-flash-preview"
+    if not api_key:
+        return get_local_chatbot_reply(message, user)
+
+    try:
+        from google import genai
+    except ImportError:
+        return get_local_chatbot_reply(message, user)
+
+    try:
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model=model_name,
+            contents=f"User question: {message}",
+            config={
+                "system_instruction": get_chatbot_system_prompt(user),
+                "temperature": 0.4,
+                "max_output_tokens": 220,
+            },
+        )
+        text = getattr(response, "text", "") or ""
+        return text.strip() or get_local_chatbot_reply(message, user)
+    except Exception:
+        return get_local_chatbot_reply(message, user)
+
+
+def get_connection_ids(user_id: int) -> set[int]:
+    rows = query_db(
+        """
+        SELECT
+            CASE
+                WHEN requester_id = ? THEN addressee_id
+                ELSE requester_id
+            END AS connection_id
+        FROM friend_requests
+        WHERE status = 'accepted'
+          AND (requester_id = ? OR addressee_id = ?)
+        """,
+        (user_id, user_id, user_id),
+    )
+    return {row["connection_id"] for row in rows}
+
+
+def get_pending_request_count(user_id: int) -> int:
+    row = query_db(
+        "SELECT COUNT(*) AS total FROM friend_requests WHERE addressee_id = ? AND status = 'pending'",
+        (user_id,),
+        one=True,
+    )
+    return row["total"]
+
+
+def get_connection_state(user_id: int, other_user_id: int) -> str:
+    if user_id == other_user_id:
+        return "self"
+
+    record = query_db(
+        """
+        SELECT *
+        FROM friend_requests
+        WHERE (requester_id = ? AND addressee_id = ?)
+           OR (requester_id = ? AND addressee_id = ?)
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (user_id, other_user_id, other_user_id, user_id),
+        one=True,
+    )
+
+    if record is None:
+        return "none"
+    if record["status"] == "accepted":
+        return "connected"
+    if record["status"] == "pending":
+        if record["requester_id"] == user_id:
+            return "outgoing"
+        return "incoming"
+    return "none"
+
+
+def attach_relationship_state(developers, viewer_id: int):
+    enriched = []
+    for developer in developers:
+        item = dict(developer)
+        item["connection_state"] = get_connection_state(viewer_id, developer["id"])
+        enriched.append(item)
+    return enriched
+
+
 def seed_data() -> None:
     db = get_db()
     admin = query_db("SELECT * FROM users WHERE username = ?", ("admin",), one=True)
@@ -98,6 +262,39 @@ def seed_data() -> None:
         log_activity(admin["id"], "admin_seed", "BuildSpace admin account was initialized for the demo.")
 
     admin_id = admin["id"]
+
+    user_count = query_db("SELECT COUNT(*) AS total FROM users WHERE role = 'user'", one=True)["total"]
+    if user_count == 0:
+        demo_users = [
+            (
+                "riya",
+                "Riya Sen",
+                "riya@buildspace.local",
+                generate_password_hash("demo123"),
+                "Builder who loves clean interfaces, product storytelling, and hackathon demos.",
+                "UI Design, React, Product Thinking, CSS",
+                "Hackathons, Design Systems, Frontend",
+            ),
+            (
+                "arjun",
+                "Arjun Mehta",
+                "arjun@buildspace.local",
+                generate_password_hash("demo123"),
+                "Backend-focused student developer who enjoys Python APIs, automation, and team workflows.",
+                "Python, Flask, APIs, SQLite",
+                "Open Source, Backend, Developer Tools",
+            ),
+        ]
+        db.executemany(
+            """
+            INSERT INTO users (username, name, email, password_hash, role, bio, skills, interests)
+            VALUES (?, ?, ?, ?, 'user', ?, ?, ?)
+            """,
+            demo_users,
+        )
+        db.commit()
+        for user in query_db("SELECT id, name FROM users WHERE username IN ('riya', 'arjun')"):
+            log_activity(user["id"], "demo_user_seed", f"{user['name']} joined the BuildSpace demo network.")
 
     project_count = query_db("SELECT COUNT(*) AS total FROM projects", one=True)["total"]
     if project_count == 0:
@@ -165,6 +362,39 @@ def seed_data() -> None:
                 opportunity["id"],
             )
 
+    request_count = query_db("SELECT COUNT(*) AS total FROM friend_requests", one=True)["total"]
+    if request_count == 0:
+        riya = query_db("SELECT id, name FROM users WHERE username = 'riya'", one=True)
+        arjun = query_db("SELECT id, name FROM users WHERE username = 'arjun'", one=True)
+        if riya and arjun:
+            db.execute(
+                """
+                INSERT INTO friend_requests (requester_id, addressee_id, status, responded_at)
+                VALUES (?, ?, 'accepted', CURRENT_TIMESTAMP)
+                """,
+                (riya["id"], arjun["id"]),
+            )
+            db.commit()
+            log_activity(riya["id"], "connection_seed", f"{riya['name']} and {arjun['name']} are now connected on BuildSpace.")
+
+    application_count = query_db("SELECT COUNT(*) AS total FROM opportunity_applications", one=True)["total"]
+    if application_count == 0:
+        riya = query_db("SELECT id, name FROM users WHERE username = 'riya'", one=True)
+        first_opportunity = query_db("SELECT id FROM opportunities ORDER BY id ASC LIMIT 1", one=True)
+        if riya and first_opportunity:
+            db.execute(
+                """
+                INSERT INTO opportunity_applications (opportunity_id, applicant_id, message, status)
+                VALUES (?, ?, ?, 'submitted')
+                """,
+                (
+                    first_opportunity["id"],
+                    riya["id"],
+                    "I can help with interface polish, layout consistency, and the final demo story.",
+                ),
+            )
+            db.commit()
+
 
 def current_user():
     if "current_user" in g:
@@ -184,7 +414,13 @@ def current_user():
 
 @app.context_processor
 def inject_globals():
-    return {"current_user": current_user()}
+    user = current_user()
+    pending_requests = get_pending_request_count(user["id"]) if user and user["role"] != "admin" else 0
+    return {
+        "current_user": user,
+        "pending_requests": pending_requests,
+        "chatbot_enabled": gemini_is_configured(),
+    }
 
 
 @app.template_filter("tags")
@@ -277,17 +513,7 @@ def index():
         LIMIT 3
         """
     )
-    recent_activity = query_db(
-        """
-        SELECT
-            a.*,
-            IFNULL(NULLIF(u.name, ''), u.username) AS actor_name
-        FROM activities a
-        LEFT JOIN users u ON u.id = a.actor_id
-        ORDER BY a.created_at DESC
-        LIMIT 6
-        """
-    )
+    recent_activity = get_public_feed(limit=6)
     return render_template(
         "index.html",
         stats=stats,
@@ -379,11 +605,15 @@ def dashboard():
     if user["role"] == "admin":
         return redirect(url_for("admin_dashboard"))
 
+    connection_ids = get_connection_ids(user["id"])
     stats = {
         "profile_completion": profile_completion(user),
         "owned_projects": query_db("SELECT COUNT(*) AS total FROM projects WHERE owner_id = ?", (user["id"],), one=True)["total"],
         "joined_projects": query_db("SELECT COUNT(*) AS total FROM project_members WHERE user_id = ?", (user["id"],), one=True)["total"],
         "posted_opportunities": query_db("SELECT COUNT(*) AS total FROM opportunities WHERE posted_by_id = ?", (user["id"],), one=True)["total"],
+        "connections": len(connection_ids),
+        "pending_requests": get_pending_request_count(user["id"]),
+        "applications_sent": query_db("SELECT COUNT(*) AS total FROM opportunity_applications WHERE applicant_id = ?", (user["id"],), one=True)["total"],
     }
     owned_projects = query_db(
         """
@@ -426,16 +656,54 @@ def dashboard():
         """,
         (user["id"], user["id"]),
     )
-    community_feed = query_db(
+    community_feed = get_public_feed(limit=8)
+    incoming_requests = query_db(
         """
         SELECT
-            a.*,
-            IFNULL(NULLIF(u.name, ''), u.username) AS actor_name
-        FROM activities a
-        LEFT JOIN users u ON u.id = a.actor_id
-        ORDER BY a.created_at DESC
-        LIMIT 8
+            fr.*,
+            u.name,
+            u.username,
+            u.skills,
+            u.bio
+        FROM friend_requests fr
+        JOIN users u ON u.id = fr.requester_id
+        WHERE fr.addressee_id = ?
+          AND fr.status = 'pending'
+        ORDER BY fr.created_at DESC
+        LIMIT 6
+        """,
+        (user["id"],),
+    )
+    suggested_people = attach_relationship_state(
+        query_db(
+            """
+            SELECT
+                u.*,
+                (SELECT COUNT(*) FROM projects p WHERE p.owner_id = u.id) AS project_count
+            FROM users u
+            WHERE u.role = 'user'
+              AND u.id != ?
+            ORDER BY u.created_at DESC
+            LIMIT 6
+            """,
+            (user["id"],),
+        ),
+        user["id"],
+    )
+    sent_applications = query_db(
         """
+        SELECT
+            oa.*,
+            o.title AS opportunity_title,
+            IFNULL(NULLIF(u.name, ''), u.username) AS owner_name
+        FROM opportunity_applications oa
+        JOIN opportunities o ON o.id = oa.opportunity_id
+        JOIN users u ON u.id = o.posted_by_id
+        WHERE oa.applicant_id = ?
+        ORDER BY oa.created_at DESC
+        LIMIT 5
+        """,
+        (user["id"],),
     )
     return render_template(
         "dashboard.html",
@@ -444,6 +712,9 @@ def dashboard():
         joined_projects=joined_projects,
         suggested_projects=suggested_projects,
         community_feed=community_feed,
+        incoming_requests=incoming_requests,
+        suggested_people=suggested_people,
+        sent_applications=sent_applications,
     )
 
 
@@ -512,9 +783,11 @@ def profile():
 @app.route("/developers")
 @login_required
 def developers():
+    user = current_user()
     search = request.args.get("q", "").strip()
     like_term = f"%{search}%"
-    developers_list = query_db(
+    developers_list = attach_relationship_state(
+        query_db(
         """
         SELECT
             u.*,
@@ -526,8 +799,205 @@ def developers():
         ORDER BY u.created_at DESC
         """,
         (search, like_term, like_term, like_term, like_term),
+        ),
+        user["id"],
     )
     return render_template("developers.html", developers=developers_list, search=search)
+
+
+@app.route("/connections")
+@login_required
+def connections():
+    user = current_user()
+    if user["role"] == "admin":
+        flash("Connections are designed for regular users in this MVP.", "warning")
+        return redirect(url_for("admin_dashboard"))
+
+    connections_list = query_db(
+        """
+        SELECT
+            fr.created_at AS connected_at,
+            u.*
+        FROM friend_requests fr
+        JOIN users u ON u.id = CASE
+            WHEN fr.requester_id = ? THEN fr.addressee_id
+            ELSE fr.requester_id
+        END
+        WHERE fr.status = 'accepted'
+          AND (fr.requester_id = ? OR fr.addressee_id = ?)
+        ORDER BY fr.responded_at DESC, fr.created_at DESC
+        """,
+        (user["id"], user["id"], user["id"]),
+    )
+    incoming_requests = query_db(
+        """
+        SELECT
+            fr.*,
+            u.name,
+            u.username,
+            u.skills,
+            u.interests,
+            u.bio
+        FROM friend_requests fr
+        JOIN users u ON u.id = fr.requester_id
+        WHERE fr.addressee_id = ?
+          AND fr.status = 'pending'
+        ORDER BY fr.created_at DESC
+        """,
+        (user["id"],),
+    )
+    outgoing_requests = query_db(
+        """
+        SELECT
+            fr.*,
+            u.name,
+            u.username,
+            u.skills,
+            u.interests,
+            u.bio
+        FROM friend_requests fr
+        JOIN users u ON u.id = fr.addressee_id
+        WHERE fr.requester_id = ?
+          AND fr.status = 'pending'
+        ORDER BY fr.created_at DESC
+        """,
+        (user["id"],),
+    )
+    suggested_people = attach_relationship_state(
+        query_db(
+            """
+            SELECT
+                u.*,
+                (SELECT COUNT(*) FROM projects p WHERE p.owner_id = u.id) AS project_count
+            FROM users u
+            WHERE u.role = 'user'
+              AND u.id != ?
+            ORDER BY u.created_at DESC
+            LIMIT 8
+            """,
+            (user["id"],),
+        ),
+        user["id"],
+    )
+    return render_template(
+        "connections.html",
+        connections=connections_list,
+        incoming_requests=incoming_requests,
+        outgoing_requests=outgoing_requests,
+        suggested_people=suggested_people,
+    )
+
+
+@app.post("/connections/request/<int:user_id>")
+@login_required
+def send_connection_request(user_id: int):
+    sender = current_user()
+    if sender["role"] == "admin":
+        flash("Admin accounts cannot send connection requests in this MVP.", "warning")
+        return redirect(request.referrer or url_for("admin_dashboard"))
+    if sender["id"] == user_id:
+        flash("You cannot send a connection request to yourself.", "danger")
+        return redirect(request.referrer or url_for("developers"))
+
+    target = query_db("SELECT * FROM users WHERE id = ? AND role = 'user'", (user_id,), one=True)
+    if target is None:
+        abort(404)
+
+    existing = query_db(
+        """
+        SELECT *
+        FROM friend_requests
+        WHERE (requester_id = ? AND addressee_id = ?)
+           OR (requester_id = ? AND addressee_id = ?)
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (sender["id"], user_id, user_id, sender["id"]),
+        one=True,
+    )
+    if existing and existing["status"] == "accepted":
+        flash("You are already connected with this user.", "warning")
+        return redirect(request.referrer or url_for("developers"))
+    if existing and existing["status"] == "pending":
+        flash("A connection request is already pending between both of you.", "warning")
+        return redirect(request.referrer or url_for("developers"))
+
+    db = get_db()
+    if existing:
+        db.execute(
+            """
+            UPDATE friend_requests
+            SET requester_id = ?, addressee_id = ?, status = 'pending', responded_at = NULL, created_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (sender["id"], user_id, existing["id"]),
+        )
+    else:
+        db.execute(
+            """
+            INSERT INTO friend_requests (requester_id, addressee_id, status)
+            VALUES (?, ?, 'pending')
+            """,
+            (sender["id"], user_id),
+        )
+    db.commit()
+    log_activity(sender["id"], "connection_request", f"{display_name(sender)} sent a connection request to {display_name(target)}.")
+    flash("Connection request sent.", "success")
+    return redirect(request.referrer or url_for("developers"))
+
+
+@app.post("/connections/<int:request_id>/accept")
+@login_required
+def accept_connection_request(request_id: int):
+    user = current_user()
+    connection_request = query_db(
+        "SELECT * FROM friend_requests WHERE id = ? AND addressee_id = ?",
+        (request_id, user["id"]),
+        one=True,
+    )
+    if connection_request is None:
+        abort(404)
+
+    db = get_db()
+    db.execute(
+        """
+        UPDATE friend_requests
+        SET status = 'accepted', responded_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+        """,
+        (request_id,),
+    )
+    db.commit()
+    requester = query_db("SELECT * FROM users WHERE id = ?", (connection_request["requester_id"],), one=True)
+    log_activity(user["id"], "connection_accept", f"{display_name(user)} connected with {display_name(requester)}.")
+    flash("Connection request accepted.", "success")
+    return redirect(request.referrer or url_for("connections"))
+
+
+@app.post("/connections/<int:request_id>/reject")
+@login_required
+def reject_connection_request(request_id: int):
+    user = current_user()
+    connection_request = query_db(
+        "SELECT * FROM friend_requests WHERE id = ? AND addressee_id = ?",
+        (request_id, user["id"]),
+        one=True,
+    )
+    if connection_request is None:
+        abort(404)
+
+    db = get_db()
+    db.execute(
+        """
+        UPDATE friend_requests
+        SET status = 'rejected', responded_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+        """,
+        (request_id,),
+    )
+    db.commit()
+    flash("Connection request declined.", "success")
+    return redirect(request.referrer or url_for("connections"))
 
 
 @app.route("/projects", methods=["GET", "POST"])
@@ -650,15 +1120,90 @@ def opportunities():
         """
         SELECT
             o.*,
-            IFNULL(NULLIF(u.name, ''), u.username) AS author_name
+            IFNULL(NULLIF(u.name, ''), u.username) AS author_name,
+            EXISTS(
+                SELECT 1
+                FROM opportunity_applications oa
+                WHERE oa.opportunity_id = o.id
+                  AND oa.applicant_id = ?
+            ) AS already_applied,
+            (
+                SELECT COUNT(*)
+                FROM opportunity_applications oa
+                WHERE oa.opportunity_id = o.id
+            ) AS application_count
         FROM opportunities o
         JOIN users u ON u.id = o.posted_by_id
         WHERE (? = '' OR o.title LIKE ? OR o.description LIKE ? OR o.category LIKE ? OR o.skills_needed LIKE ?)
         ORDER BY o.created_at DESC
         """,
-        (search, like_term, like_term, like_term, like_term),
+        (user["id"], search, like_term, like_term, like_term, like_term),
     )
-    return render_template("opportunities.html", opportunities=opportunity_rows, search=search)
+    received_applications = query_db(
+        """
+        SELECT
+            oa.*,
+            o.title AS opportunity_title,
+            u.name,
+            u.username,
+            u.skills,
+            u.bio
+        FROM opportunity_applications oa
+        JOIN opportunities o ON o.id = oa.opportunity_id
+        JOIN users u ON u.id = oa.applicant_id
+        WHERE o.posted_by_id = ?
+        ORDER BY oa.created_at DESC
+        """,
+        (user["id"],),
+    )
+    applications_by_opportunity = {}
+    for application in received_applications:
+        applications_by_opportunity.setdefault(application["opportunity_id"], []).append(application)
+
+    return render_template(
+        "opportunities.html",
+        opportunities=opportunity_rows,
+        search=search,
+        applications_by_opportunity=applications_by_opportunity,
+    )
+
+
+@app.post("/opportunities/<int:opportunity_id>/apply")
+@login_required
+def apply_to_opportunity(opportunity_id: int):
+    user = current_user()
+    opportunity = query_db("SELECT * FROM opportunities WHERE id = ?", (opportunity_id,), one=True)
+    if opportunity is None:
+        abort(404)
+    if opportunity["posted_by_id"] == user["id"]:
+        flash("You cannot apply to your own opportunity.", "warning")
+        return redirect(url_for("opportunities"))
+
+    existing_application = query_db(
+        "SELECT id FROM opportunity_applications WHERE opportunity_id = ? AND applicant_id = ?",
+        (opportunity_id, user["id"]),
+        one=True,
+    )
+    if existing_application:
+        flash("You have already applied to this opportunity.", "warning")
+        return redirect(url_for("opportunities"))
+
+    message = request.form.get("message", "").strip()
+    if len(message) < 10:
+        flash("Please add a short application message so the opportunity owner understands your fit.", "danger")
+        return redirect(url_for("opportunities"))
+
+    db = get_db()
+    db.execute(
+        """
+        INSERT INTO opportunity_applications (opportunity_id, applicant_id, message, status)
+        VALUES (?, ?, ?, 'submitted')
+        """,
+        (opportunity_id, user["id"], message),
+    )
+    db.commit()
+    flash("Application submitted successfully.", "success")
+    return redirect(url_for("opportunities"))
 
 
 @app.route("/admin")
@@ -674,7 +1219,9 @@ def admin_dashboard():
         "users": query_db("SELECT COUNT(*) AS total FROM users", one=True)["total"],
         "projects": query_db("SELECT COUNT(*) AS total FROM projects", one=True)["total"],
         "opportunities": query_db("SELECT COUNT(*) AS total FROM opportunities", one=True)["total"],
+        "applications": query_db("SELECT COUNT(*) AS total FROM opportunity_applications", one=True)["total"],
         "activities": query_db("SELECT COUNT(*) AS total FROM activities", one=True)["total"],
+        "connections": query_db("SELECT COUNT(*) AS total FROM friend_requests WHERE status = 'accepted'", one=True)["total"],
     }
     users = query_db(
         """
@@ -702,7 +1249,8 @@ def admin_dashboard():
         """
         SELECT
             o.*,
-            IFNULL(NULLIF(u.name, ''), u.username) AS author_name
+            IFNULL(NULLIF(u.name, ''), u.username) AS author_name,
+            (SELECT COUNT(*) FROM opportunity_applications oa WHERE oa.opportunity_id = o.id) AS application_count
         FROM opportunities o
         JOIN users u ON u.id = o.posted_by_id
         ORDER BY o.created_at DESC
@@ -783,6 +1331,19 @@ def admin_delete_opportunity(opportunity_id: int):
     log_activity(admin_user["id"], "admin_delete_opportunity", f"Admin removed the opportunity '{opportunity['title']}'.")
     flash("Opportunity deleted successfully.", "success")
     return redirect(url_for("admin_dashboard"))
+
+
+@app.post("/api/chatbot")
+def chatbot_api():
+    payload = request.get_json(silent=True) or {}
+    message = (payload.get("message") or "").strip()
+    if not message:
+        return jsonify({"reply": "Ask me anything about navigating BuildSpace, finding features, or where to go next."}), 400
+    if len(message) > 600:
+        return jsonify({"reply": "Please keep the message under 600 characters so I can respond clearly."}), 400
+
+    reply = get_chatbot_reply(message, current_user())
+    return jsonify({"reply": reply, "powered_by_gemini": gemini_is_configured()})
 
 
 @app.errorhandler(404)
