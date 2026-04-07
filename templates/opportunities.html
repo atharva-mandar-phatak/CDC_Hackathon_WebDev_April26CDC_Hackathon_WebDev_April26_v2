@@ -48,7 +48,10 @@
                 <div class="card-head">
                     <div>
                         <h2>{{ opportunity.title }}</h2>
-                        <small>By {{ opportunity.author_name }}</small>
+                        <small>
+                            By {{ opportunity.author_name }} &middot;
+                            {{ opportunity.applicant_count }} applicant{{ '' if opportunity.applicant_count == 1 else 's' }}
+                        </small>
                     </div>
                     <span class="chip subtle">{{ opportunity.category }}</span>
                 </div>
@@ -63,7 +66,18 @@
                         {% endfor %}
                     </div>
                 </div>
-                <small>{{ opportunity.created_at|pretty_time }}</small>
+                <div class="card-actions">
+                    <small>{{ opportunity.created_at|pretty_time }}</small>
+                    {% if opportunity.posted_by_id == current_user.id %}
+                        <span class="chip subtle">You posted this</span>
+                    {% elif opportunity.already_applied %}
+                        <span class="chip subtle">Already applied</span>
+                    {% else %}
+                        <form method="post" action="{{ url_for('apply_opportunity', opportunity_id=opportunity.id) }}">
+                            <button type="submit" class="btn btn-secondary">Apply for opportunity</button>
+                        </form>
+                    {% endif %}
+                </div>
             </article>
         {% else %}
             <article class="surface empty-card">
