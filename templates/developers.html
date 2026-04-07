@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}BuildSpace | Developers{% endblock %}
+{% block content %}
+<section class="page-head">
+    <div>
+        <p class="eyebrow">Developer directory</p>
+        <h1>Discover potential teammates.</h1>
+        <p>Search by skill, interest, or username to find people who match your project needs.</p>
+    </div>
+    <form method="get" class="search-bar">
+        <input type="text" name="q" value="{{ search }}" placeholder="Search skills, interests, or usernames">
+        <button type="submit" class="btn btn-primary">Search</button>
+    </form>
+</section>
+
+<section class="cards-grid">
+    {% for developer in developers %}
+        <article class="surface profile-card">
+            <div class="card-head">
+                <div>
+                    <h3>{{ developer.name }}</h3>
+                    <small>@{{ developer.username }}</small>
+                </div>
+                {% if current_user and developer.id == current_user.id %}
+                    <span class="chip">You</span>
+                {% endif %}
+            </div>
+            <p>{{ developer.bio or 'No bio yet, but this developer is ready to collaborate.' }}</p>
+            <div class="detail-block">
+                <strong>Skills</strong>
+                <div class="tag-row">
+                    {% for tag in developer.skills|tags %}
+                        <span class="tag">{{ tag }}</span>
+                    {% else %}
+                        <span class="muted">Not shared yet.</span>
+                    {% endfor %}
+                </div>
+            </div>
+            <div class="detail-block">
+                <strong>Interests</strong>
+                <div class="tag-row">
+                    {% for tag in developer.interests|tags %}
+                        <span class="tag">{{ tag }}</span>
+                    {% else %}
+                        <span class="muted">Not shared yet.</span>
+                    {% endfor %}
+                </div>
+            </div>
+            <small>{{ developer.project_count }} projects created • {{ developer.collaboration_count }} collaborations joined</small>
+        </article>
+    {% else %}
+        <article class="surface empty-card">
+            <h3>No developers matched your search.</h3>
+            <p>Try a wider skill or interest search term.</p>
+        </article>
+    {% endfor %}
+</section>
+{% endblock %}

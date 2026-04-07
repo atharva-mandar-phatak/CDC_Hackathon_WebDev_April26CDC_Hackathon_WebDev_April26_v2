@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}BuildSpace | Profile{% endblock %}
+{% block content %}
+<section class="page-head">
+    <div>
+        <p class="eyebrow">Developer profile</p>
+        <h1>Shape how teammates discover you.</h1>
+        <p>Keep your skills, interests, and background updated so the right collaborators can find you faster.</p>
+    </div>
+    <div class="surface score-card">
+        <span>{{ completion }}%</span>
+        <p>Profile completion</p>
+    </div>
+</section>
+
+<div class="content-grid">
+    <form method="post" class="surface form-card">
+        <div class="card-head">
+            <h2>Edit profile</h2>
+            <span class="chip">Visible to community</span>
+        </div>
+        <label>
+            <span>Username</span>
+            <input type="text" value="{{ profile_user.username }}" disabled>
+        </label>
+        <label>
+            <span>Full name</span>
+            <input type="text" name="name" value="{{ profile_user.name }}" required>
+        </label>
+        <label>
+            <span>Email</span>
+            <input type="email" name="email" value="{{ profile_user.email }}" required>
+        </label>
+        <label>
+            <span>Bio</span>
+            <textarea name="bio" rows="5" placeholder="Tell others what you like building.">{{ profile_user.bio }}</textarea>
+        </label>
+        <label>
+            <span>Skills</span>
+            <input type="text" name="skills" value="{{ profile_user.skills }}" placeholder="Python, Flask, Machine Learning">
+        </label>
+        <label>
+            <span>Interests</span>
+            <input type="text" name="interests" value="{{ profile_user.interests }}" placeholder="Hackathons, Open Source, UI/UX">
+        </label>
+        <button type="submit" class="btn btn-primary full">Save profile</button>
+    </form>
+
+    <section class="stacked-panel">
+        <article class="surface stacked-card">
+            <div class="card-head">
+                <h2>Your visible profile</h2>
+            </div>
+            <p class="profile-bio">{{ profile_user.bio or 'Add a short introduction so people understand what you enjoy building.' }}</p>
+            <div class="detail-block">
+                <strong>Skills</strong>
+                <div class="tag-row">
+                    {% for tag in profile_user.skills|tags %}
+                        <span class="tag">{{ tag }}</span>
+                    {% else %}
+                        <span class="muted">Skills not added yet.</span>
+                    {% endfor %}
+                </div>
+            </div>
+            <div class="detail-block">
+                <strong>Interests</strong>
+                <div class="tag-row">
+                    {% for tag in profile_user.interests|tags %}
+                        <span class="tag">{{ tag }}</span>
+                    {% else %}
+                        <span class="muted">Interests not added yet.</span>
+                    {% endfor %}
+                </div>
+            </div>
+        </article>
+
+        <article class="surface stacked-card">
+            <div class="card-head">
+                <h2>Project history</h2>
+            </div>
+            <div class="split-list">
+                <div>
+                    <h3>Created</h3>
+                    {% for project in created_projects %}
+                        <article class="list-card">
+                            <h4>{{ project.title }}</h4>
+                            <small>{{ project.stage }} • {{ project.created_at|pretty_time }}</small>
+                        </article>
+                    {% else %}
+                        <p class="empty-state">No created projects yet.</p>
+                    {% endfor %}
+                </div>
+                <div>
+                    <h3>Joined</h3>
+                    {% for project in joined_projects %}
+                        <article class="list-card">
+                            <h4>{{ project.title }}</h4>
+                            <small>{{ project.stage }} • {{ project.created_at|pretty_time }}</small>
+                        </article>
+                    {% else %}
+                        <p class="empty-state">No joined projects yet.</p>
+                    {% endfor %}
+                </div>
+            </div>
+        </article>
+    </section>
+</div>
+{% endblock %}

@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}BuildSpace | Home{% endblock %}
+{% block content %}
+<section class="hero surface">
+    <div class="hero-copy">
+        <p class="eyebrow">Hackathon-ready developer community</p>
+        <h1>Bring profiles, projects, teammates, and opportunities into one shared space.</h1>
+        <p class="hero-text">
+            BuildSpace helps student developers discover collaborators, launch projects, post opportunities,
+            and stay active through a community feed instead of juggling five scattered platforms.
+        </p>
+        <div class="hero-actions">
+            {% if current_user %}
+                <a class="btn btn-primary" href="{{ url_for('dashboard') }}">Open dashboard</a>
+            {% else %}
+                <a class="btn btn-primary" href="{{ url_for('register') }}">Start building</a>
+                <a class="btn btn-secondary" href="{{ url_for('login') }}">Login</a>
+            {% endif %}
+        </div>
+        <div class="credential-note">
+            <span>Quick demo access</span>
+            <strong>Admin: admin / admin</strong>
+        </div>
+    </div>
+    <div class="hero-panel">
+        <div class="stats-grid compact">
+            <article class="stat-card">
+                <span>{{ stats.developers }}</span>
+                <p>Developers onboarded</p>
+            </article>
+            <article class="stat-card">
+                <span>{{ stats.projects }}</span>
+                <p>Projects shared</p>
+            </article>
+            <article class="stat-card">
+                <span>{{ stats.opportunities }}</span>
+                <p>Open opportunities</p>
+            </article>
+            <article class="stat-card">
+                <span>{{ stats.collaborations }}</span>
+                <p>Team joins recorded</p>
+            </article>
+        </div>
+    </div>
+</section>
+
+<section class="feature-strip">
+    <article class="surface mini-card">
+        <h3>Profiles with context</h3>
+        <p>Skills, interests, and project history help people find the right collaborators quickly.</p>
+    </article>
+    <article class="surface mini-card">
+        <h3>Team formation</h3>
+        <p>Create projects, highlight open roles, and let contributors join without friction.</p>
+    </article>
+    <article class="surface mini-card">
+        <h3>Opportunity board</h3>
+        <p>Post teammate requests, hackathon openings, or project needs in one discoverable place.</p>
+    </article>
+</section>
+
+<section class="section-head">
+    <div>
+        <p class="eyebrow">Fresh activity</p>
+        <h2>What the community is building</h2>
+    </div>
+</section>
+
+<div class="three-col">
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h3>Recent projects</h3>
+            {% if current_user %}<a href="{{ url_for('projects') }}">See all</a>{% endif %}
+        </div>
+        {% for project in recent_projects %}
+            <article class="list-card">
+                <div class="card-head">
+                    <h4>{{ project.title }}</h4>
+                    <span class="chip">{{ project.stage }}</span>
+                </div>
+                <p>{{ project.description }}</p>
+                <div class="tag-row">
+                    {% for tag in project.tech_stack|tags %}
+                        <span class="tag">{{ tag }}</span>
+                    {% endfor %}
+                </div>
+                <small>By {{ project.owner_name }} • {{ project.member_count }} members</small>
+            </article>
+        {% else %}
+            <p class="empty-state">No projects yet.</p>
+        {% endfor %}
+    </section>
+
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h3>Open opportunities</h3>
+            {% if current_user %}<a href="{{ url_for('opportunities') }}">See all</a>{% endif %}
+        </div>
+        {% for opportunity in recent_opportunities %}
+            <article class="list-card">
+                <div class="card-head">
+                    <h4>{{ opportunity.title }}</h4>
+                    <span class="chip subtle">{{ opportunity.category }}</span>
+                </div>
+                <p>{{ opportunity.description }}</p>
+                <div class="tag-row">
+                    {% for tag in opportunity.skills_needed|tags %}
+                        <span class="tag">{{ tag }}</span>
+                    {% endfor %}
+                </div>
+                <small>Posted by {{ opportunity.author_name }}</small>
+            </article>
+        {% else %}
+            <p class="empty-state">No opportunities yet.</p>
+        {% endfor %}
+    </section>
+
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h3>Community feed</h3>
+        </div>
+        {% for item in recent_activity %}
+            <article class="feed-item">
+                <strong>{{ item.actor_name or 'Community' }}</strong>
+                <p>{{ item.message }}</p>
+                <small>{{ item.created_at|pretty_time }}</small>
+            </article>
+        {% else %}
+            <p class="empty-state">Activity will appear here as users join and create content.</p>
+        {% endfor %}
+    </section>
+</div>
+{% endblock %}

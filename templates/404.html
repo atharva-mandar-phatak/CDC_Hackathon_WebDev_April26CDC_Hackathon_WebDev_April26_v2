@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}BuildSpace | Not Found{% endblock %}
+{% block content %}
+<section class="surface empty-card not-found">
+    <p class="eyebrow">404</p>
+    <h1>That page does not exist.</h1>
+    <p>The route may have moved, or the item might have been removed by an admin.</p>
+    <a class="btn btn-primary" href="{{ url_for('index') }}">Back to home</a>
+</section>
+{% endblock %}

@@ -1,0 +1,803 @@
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime
+from functools import wraps
+from pathlib import Path
+
+from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
+
+BASE_DIR = Path(__file__).resolve().parent
+
+app = Flask(__name__)
+app.config.update(
+    SECRET_KEY="buildspace-hackathon-secret",
+    DATABASE=str(BASE_DIR / "buildspace.db"),
+)
+
+
+def get_db() -> sqlite3.Connection:
+    if "db" not in g:
+        db = sqlite3.connect(app.config["DATABASE"])
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        g.db = db
+    return g.db
+
+
+def query_db(query: str, params: tuple = (), one: bool = False):
+    cursor = get_db().execute(query, params)
+    rows = cursor.fetchall()
+    cursor.close()
+    if one:
+        return rows[0] if rows else None
+    return rows
+
+
+@app.teardown_appcontext
+def close_db(_exception=None) -> None:
+    db = g.pop("db", None)
+    if db is not None:
+        db.close()
+
+
+def init_db() -> None:
+    schema_path = BASE_DIR / "schema.sql"
+    get_db().executescript(schema_path.read_text(encoding="utf-8"))
+    get_db().commit()
+
+
+def display_name(user) -> str:
+    if user is None:
+        return "Community"
+    name = (user["name"] or "").strip()
+    return name or user["username"]
+
+
+def log_activity(
+    actor_id: int | None,
+    activity_type: str,
+    message: str,
+    related_type: str | None = None,
+    related_id: int | None = None,
+) -> None:
+    db = get_db()
+    db.execute(
+        """
+        INSERT INTO activities (actor_id, activity_type, message, related_type, related_id)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (actor_id, activity_type, message, related_type, related_id),
+    )
+    db.commit()
+
+
+def seed_data() -> None:
+    db = get_db()
+    admin = query_db("SELECT * FROM users WHERE username = ?", ("admin",), one=True)
+    if admin is None:
+        db.execute(
+            """
+            INSERT INTO users (username, name, email, password_hash, role, bio, skills, interests)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "admin",
+                "BuildSpace Admin",
+                "admin@buildspace.local",
+                generate_password_hash("admin"),
+                "admin",
+                "Platform owner for the hackathon demo. Uses this account to manage projects, users, and opportunities.",
+                "Community Building, Product Strategy, Python, Flask",
+                "Hackathons, Open Source, Team Formation",
+            ),
+        )
+        db.commit()
+        admin = query_db("SELECT * FROM users WHERE username = ?", ("admin",), one=True)
+        log_activity(admin["id"], "admin_seed", "BuildSpace admin account was initialized for the demo.")
+
+    admin_id = admin["id"]
+
+    project_count = query_db("SELECT COUNT(*) AS total FROM projects", one=True)["total"]
+    if project_count == 0:
+        seed_projects = [
+            (
+                "HackSprint Finder",
+                "A student-first portal to discover hackathons, shortlist teammates, and track deliverables in one place.",
+                "Flask, SQLite, HTML, CSS",
+                "Prototype",
+                "Frontend teammate, UI storyteller, QA volunteer",
+                admin_id,
+            ),
+            (
+                "OpenSource Onboarding Kit",
+                "A project to match beginners with curated open-source issues and lightweight mentorship circles.",
+                "Python, Jinja, REST APIs",
+                "Building",
+                "Python contributors, Docs writer, Outreach lead",
+                admin_id,
+            ),
+        ]
+        db.executemany(
+            """
+            INSERT INTO projects (title, description, tech_stack, stage, open_roles, owner_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            seed_projects,
+        )
+        db.commit()
+        for project in query_db("SELECT id, title FROM projects ORDER BY id ASC LIMIT 2"):
+            log_activity(admin_id, "project_seed", f"Admin launched the demo project '{project['title']}'.", "project", project["id"])
+
+    opportunity_count = query_db("SELECT COUNT(*) AS total FROM opportunities", one=True)["total"]
+    if opportunity_count == 0:
+        seed_opportunities = [
+            (
+                "Hackathon team opening: frontend helper wanted",
+                "Looking for someone who can help polish layouts, forms, and mobile responsiveness before tomorrow's demo.",
+                "Hackathon Team Opening",
+                "HTML, CSS, UX thinking",
+                admin_id,
+            ),
+            (
+                "Need teammates for an open-source campus project",
+                "Seeking student developers interested in turning fragmented project discovery into a friendlier community platform.",
+                "Looking for Teammates",
+                "Python, Flask, Documentation",
+                admin_id,
+            ),
+        ]
+        db.executemany(
+            """
+            INSERT INTO opportunities (title, description, category, skills_needed, posted_by_id)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            seed_opportunities,
+        )
+        db.commit()
+        for opportunity in query_db("SELECT id, title FROM opportunities ORDER BY id ASC LIMIT 2"):
+            log_activity(
+                admin_id,
+                "opportunity_seed",
+                f"Admin posted the opportunity '{opportunity['title']}'.",
+                "opportunity",
+                opportunity["id"],
+            )
+
+
+def current_user():
+    if "current_user" in g:
+        return g.current_user
+
+    user_id = session.get("user_id")
+    if not user_id:
+        g.current_user = None
+        return None
+
+    user = query_db("SELECT * FROM users WHERE id = ?", (user_id,), one=True)
+    if user is None:
+        session.clear()
+    g.current_user = user
+    return user
+
+
+@app.context_processor
+def inject_globals():
+    return {"current_user": current_user()}
+
+
+@app.template_filter("tags")
+def tags_filter(value: str | None) -> list[str]:
+    if not value:
+        return []
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+@app.template_filter("pretty_time")
+def pretty_time(value: str | None) -> str:
+    if not value:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", ""))
+    except ValueError:
+        try:
+            parsed = datetime.strptime(str(value), "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            return str(value)
+    return parsed.strftime("%d %b %Y, %I:%M %p")
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapped_view(**kwargs):
+        if current_user() is None:
+            flash("Please log in to continue.", "warning")
+            return redirect(url_for("login"))
+        return view(**kwargs)
+
+    return wrapped_view
+
+
+def admin_required(view):
+    @wraps(view)
+    def wrapped_view(**kwargs):
+        user = current_user()
+        if user is None:
+            flash("Please log in to continue.", "warning")
+            return redirect(url_for("login"))
+        if user["role"] != "admin":
+            flash("That page is available only to admins.", "danger")
+            return redirect(url_for("dashboard"))
+        return view(**kwargs)
+
+    return wrapped_view
+
+
+def profile_completion(user) -> int:
+    fields = [
+        (user["name"] or "").strip(),
+        (user["email"] or "").strip(),
+        (user["bio"] or "").strip(),
+        (user["skills"] or "").strip(),
+        (user["interests"] or "").strip(),
+    ]
+    completed = sum(1 for field in fields if field)
+    return int((completed / len(fields)) * 100)
+
+
+@app.route("/")
+def index():
+    stats = {
+        "developers": query_db("SELECT COUNT(*) AS total FROM users WHERE role = 'user'", one=True)["total"],
+        "projects": query_db("SELECT COUNT(*) AS total FROM projects", one=True)["total"],
+        "opportunities": query_db("SELECT COUNT(*) AS total FROM opportunities", one=True)["total"],
+        "collaborations": query_db("SELECT COUNT(*) AS total FROM project_members", one=True)["total"],
+    }
+    recent_projects = query_db(
+        """
+        SELECT
+            p.*,
+            IFNULL(NULLIF(u.name, ''), u.username) AS owner_name,
+            (SELECT COUNT(*) FROM project_members pm WHERE pm.project_id = p.id) + 1 AS member_count
+        FROM projects p
+        JOIN users u ON u.id = p.owner_id
+        ORDER BY p.created_at DESC
+        LIMIT 3
+        """
+    )
+    recent_opportunities = query_db(
+        """
+        SELECT
+            o.*,
+            IFNULL(NULLIF(u.name, ''), u.username) AS author_name
+        FROM opportunities o
+        JOIN users u ON u.id = o.posted_by_id
+        ORDER BY o.created_at DESC
+        LIMIT 3
+        """
+    )
+    recent_activity = query_db(
+        """
+        SELECT
+            a.*,
+            IFNULL(NULLIF(u.name, ''), u.username) AS actor_name
+        FROM activities a
+        LEFT JOIN users u ON u.id = a.actor_id
+        ORDER BY a.created_at DESC
+        LIMIT 6
+        """
+    )
+    return render_template(
+        "index.html",
+        stats=stats,
+        recent_projects=recent_projects,
+        recent_opportunities=recent_opportunities,
+        recent_activity=recent_activity,
+    )
+
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    if current_user():
+        return redirect(url_for("dashboard"))
+
+    if request.method == "POST":
+        username = request.form.get("username", "").strip().lower()
+        name = request.form.get("name", "").strip()
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+
+        if not username or not name or not email or not password:
+            flash("All fields are required.", "danger")
+            return render_template("register.html")
+        if len(username) < 3:
+            flash("Username should be at least 3 characters.", "danger")
+            return render_template("register.html")
+        if len(password) < 4:
+            flash("Password should be at least 4 characters for this MVP.", "danger")
+            return render_template("register.html")
+        if query_db("SELECT id FROM users WHERE username = ?", (username,), one=True):
+            flash("That username is already taken.", "danger")
+            return render_template("register.html")
+        if query_db("SELECT id FROM users WHERE email = ?", (email,), one=True):
+            flash("That email is already registered.", "danger")
+            return render_template("register.html")
+
+        db = get_db()
+        cursor = db.execute(
+            """
+            INSERT INTO users (username, name, email, password_hash, role)
+            VALUES (?, ?, ?, ?, 'user')
+            """,
+            (username, name, email, generate_password_hash(password)),
+        )
+        db.commit()
+        user_id = cursor.lastrowid
+        session.clear()
+        session["user_id"] = user_id
+        log_activity(user_id, "signup", f"{name} joined BuildSpace and created a new developer account.")
+        flash("Account created successfully. Welcome to BuildSpace.", "success")
+        return redirect(url_for("dashboard"))
+
+    return render_template("register.html")
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if current_user():
+        return redirect(url_for("dashboard"))
+
+    if request.method == "POST":
+        username = request.form.get("username", "").strip().lower()
+        password = request.form.get("password", "")
+        user = query_db("SELECT * FROM users WHERE username = ?", (username,), one=True)
+
+        if user is None or not check_password_hash(user["password_hash"], password):
+            flash("Invalid username or password.", "danger")
+            return render_template("login.html")
+
+        session.clear()
+        session["user_id"] = user["id"]
+        flash(f"Welcome back, {display_name(user)}.", "success")
+        return redirect(url_for("dashboard"))
+
+    return render_template("login.html")
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    flash("You have been logged out.", "success")
+    return redirect(url_for("index"))
+
+
+@app.route("/dashboard")
+@login_required
+def dashboard():
+    user = current_user()
+    if user["role"] == "admin":
+        return redirect(url_for("admin_dashboard"))
+
+    stats = {
+        "profile_completion": profile_completion(user),
+        "owned_projects": query_db("SELECT COUNT(*) AS total FROM projects WHERE owner_id = ?", (user["id"],), one=True)["total"],
+        "joined_projects": query_db("SELECT COUNT(*) AS total FROM project_members WHERE user_id = ?", (user["id"],), one=True)["total"],
+        "posted_opportunities": query_db("SELECT COUNT(*) AS total FROM opportunities WHERE posted_by_id = ?", (user["id"],), one=True)["total"],
+    }
+    owned_projects = query_db(
+        """
+        SELECT
+            p.*,
+            (SELECT COUNT(*) FROM project_members pm WHERE pm.project_id = p.id) + 1 AS member_count
+        FROM projects p
+        WHERE p.owner_id = ?
+        ORDER BY p.created_at DESC
+        LIMIT 5
+        """,
+        (user["id"],),
+    )
+    joined_projects = query_db(
+        """
+        SELECT
+            p.*,
+            IFNULL(NULLIF(u.name, ''), u.username) AS owner_name
+        FROM project_members pm
+        JOIN projects p ON p.id = pm.project_id
+        JOIN users u ON u.id = p.owner_id
+        WHERE pm.user_id = ?
+        ORDER BY pm.joined_at DESC
+        LIMIT 5
+        """,
+        (user["id"],),
+    )
+    suggested_projects = query_db(
+        """
+        SELECT
+            p.*,
+            IFNULL(NULLIF(u.name, ''), u.username) AS owner_name,
+            (SELECT COUNT(*) FROM project_members pm WHERE pm.project_id = p.id) + 1 AS member_count
+        FROM projects p
+        JOIN users u ON u.id = p.owner_id
+        WHERE p.owner_id != ?
+          AND p.id NOT IN (SELECT project_id FROM project_members WHERE user_id = ?)
+        ORDER BY p.created_at DESC
+        LIMIT 4
+        """,
+        (user["id"], user["id"]),
+    )
+    community_feed = query_db(
+        """
+        SELECT
+            a.*,
+            IFNULL(NULLIF(u.name, ''), u.username) AS actor_name
+        FROM activities a
+        LEFT JOIN users u ON u.id = a.actor_id
+        ORDER BY a.created_at DESC
+        LIMIT 8
+        """
+    )
+    return render_template(
+        "dashboard.html",
+        stats=stats,
+        owned_projects=owned_projects,
+        joined_projects=joined_projects,
+        suggested_projects=suggested_projects,
+        community_feed=community_feed,
+    )
+
+
+@app.route("/profile", methods=["GET", "POST"])
+@login_required
+def profile():
+    user = current_user()
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        email = request.form.get("email", "").strip().lower()
+        bio = request.form.get("bio", "").strip()
+        skills = request.form.get("skills", "").strip()
+        interests = request.form.get("interests", "").strip()
+
+        if not name or not email:
+            flash("Name and email are required.", "danger")
+            return redirect(url_for("profile"))
+
+        existing_email = query_db(
+            "SELECT id FROM users WHERE email = ? AND id != ?",
+            (email, user["id"]),
+            one=True,
+        )
+        if existing_email:
+            flash("That email is already used by another account.", "danger")
+            return redirect(url_for("profile"))
+
+        db = get_db()
+        db.execute(
+            """
+            UPDATE users
+            SET name = ?, email = ?, bio = ?, skills = ?, interests = ?
+            WHERE id = ?
+            """,
+            (name, email, bio, skills, interests, user["id"]),
+        )
+        db.commit()
+        log_activity(user["id"], "profile_update", f"{name} refreshed their developer profile.")
+        flash("Profile updated successfully.", "success")
+        return redirect(url_for("profile"))
+
+    created_projects = query_db(
+        "SELECT id, title, stage, created_at FROM projects WHERE owner_id = ? ORDER BY created_at DESC LIMIT 6",
+        (user["id"],),
+    )
+    joined_projects = query_db(
+        """
+        SELECT p.id, p.title, p.stage, p.created_at
+        FROM project_members pm
+        JOIN projects p ON p.id = pm.project_id
+        WHERE pm.user_id = ?
+        ORDER BY pm.joined_at DESC
+        LIMIT 6
+        """,
+        (user["id"],),
+    )
+    return render_template(
+        "profile.html",
+        profile_user=query_db("SELECT * FROM users WHERE id = ?", (user["id"],), one=True),
+        completion=profile_completion(user),
+        created_projects=created_projects,
+        joined_projects=joined_projects,
+    )
+
+
+@app.route("/developers")
+@login_required
+def developers():
+    search = request.args.get("q", "").strip()
+    like_term = f"%{search}%"
+    developers_list = query_db(
+        """
+        SELECT
+            u.*,
+            (SELECT COUNT(*) FROM projects p WHERE p.owner_id = u.id) AS project_count,
+            (SELECT COUNT(*) FROM project_members pm WHERE pm.user_id = u.id) AS collaboration_count
+        FROM users u
+        WHERE u.role = 'user'
+          AND (? = '' OR u.name LIKE ? OR u.username LIKE ? OR u.skills LIKE ? OR u.interests LIKE ?)
+        ORDER BY u.created_at DESC
+        """,
+        (search, like_term, like_term, like_term, like_term),
+    )
+    return render_template("developers.html", developers=developers_list, search=search)
+
+
+@app.route("/projects", methods=["GET", "POST"])
+@login_required
+def projects():
+    user = current_user()
+    if request.method == "POST":
+        title = request.form.get("title", "").strip()
+        description = request.form.get("description", "").strip()
+        tech_stack = request.form.get("tech_stack", "").strip()
+        stage = request.form.get("stage", "Prototype").strip()
+        open_roles = request.form.get("open_roles", "").strip()
+
+        if not title or not description or not tech_stack:
+            flash("Title, description, and tech stack are required.", "danger")
+            return redirect(url_for("projects"))
+
+        db = get_db()
+        cursor = db.execute(
+            """
+            INSERT INTO projects (title, description, tech_stack, stage, open_roles, owner_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (title, description, tech_stack, stage, open_roles, user["id"]),
+        )
+        db.commit()
+        project_id = cursor.lastrowid
+        log_activity(user["id"], "project_created", f"{display_name(user)} launched the project '{title}'.", "project", project_id)
+        flash("Project created successfully.", "success")
+        return redirect(url_for("projects"))
+
+    search = request.args.get("q", "").strip()
+    like_term = f"%{search}%"
+    project_rows = query_db(
+        """
+        SELECT
+            p.*,
+            IFNULL(NULLIF(u.name, ''), u.username) AS owner_name,
+            (SELECT COUNT(*) FROM project_members pm WHERE pm.project_id = p.id) + 1 AS member_count,
+            EXISTS(SELECT 1 FROM project_members pm2 WHERE pm2.project_id = p.id AND pm2.user_id = ?) AS already_joined
+        FROM projects p
+        JOIN users u ON u.id = p.owner_id
+        WHERE (? = '' OR p.title LIKE ? OR p.description LIKE ? OR p.tech_stack LIKE ? OR p.open_roles LIKE ?)
+        ORDER BY p.created_at DESC
+        """,
+        (user["id"], search, like_term, like_term, like_term, like_term),
+    )
+    return render_template("projects.html", projects=project_rows, search=search)
+
+
+@app.post("/projects/<int:project_id>/join")
+@login_required
+def join_project(project_id: int):
+    user = current_user()
+    project = query_db("SELECT * FROM projects WHERE id = ?", (project_id,), one=True)
+    if project is None:
+        abort(404)
+
+    if project["owner_id"] == user["id"]:
+        flash("You already own this project.", "warning")
+        return redirect(url_for("projects"))
+
+    existing_member = query_db(
+        "SELECT id FROM project_members WHERE project_id = ? AND user_id = ?",
+        (project_id, user["id"]),
+        one=True,
+    )
+    if existing_member:
+        flash("You have already joined this project.", "warning")
+        return redirect(url_for("projects"))
+
+    db = get_db()
+    db.execute(
+        "INSERT INTO project_members (project_id, user_id, member_role) VALUES (?, ?, ?)",
+        (project_id, user["id"], "Collaborator"),
+    )
+    db.commit()
+    log_activity(user["id"], "project_joined", f"{display_name(user)} joined the project '{project['title']}'.", "project", project_id)
+    flash("You joined the project successfully.", "success")
+    return redirect(url_for("projects"))
+
+
+@app.route("/opportunities", methods=["GET", "POST"])
+@login_required
+def opportunities():
+    user = current_user()
+    if request.method == "POST":
+        title = request.form.get("title", "").strip()
+        description = request.form.get("description", "").strip()
+        category = request.form.get("category", "Looking for Teammates").strip()
+        skills_needed = request.form.get("skills_needed", "").strip()
+
+        if not title or not description:
+            flash("Title and description are required.", "danger")
+            return redirect(url_for("opportunities"))
+
+        db = get_db()
+        cursor = db.execute(
+            """
+            INSERT INTO opportunities (title, description, category, skills_needed, posted_by_id)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (title, description, category, skills_needed, user["id"]),
+        )
+        db.commit()
+        opportunity_id = cursor.lastrowid
+        log_activity(
+            user["id"],
+            "opportunity_created",
+            f"{display_name(user)} posted the opportunity '{title}'.",
+            "opportunity",
+            opportunity_id,
+        )
+        flash("Opportunity posted successfully.", "success")
+        return redirect(url_for("opportunities"))
+
+    search = request.args.get("q", "").strip()
+    like_term = f"%{search}%"
+    opportunity_rows = query_db(
+        """
+        SELECT
+            o.*,
+            IFNULL(NULLIF(u.name, ''), u.username) AS author_name
+        FROM opportunities o
+        JOIN users u ON u.id = o.posted_by_id
+        WHERE (? = '' OR o.title LIKE ? OR o.description LIKE ? OR o.category LIKE ? OR o.skills_needed LIKE ?)
+        ORDER BY o.created_at DESC
+        """,
+        (search, like_term, like_term, like_term, like_term),
+    )
+    return render_template("opportunities.html", opportunities=opportunity_rows, search=search)
+
+
+@app.route("/admin")
+@admin_required
+def admin_home():
+    return redirect(url_for("admin_dashboard"))
+
+
+@app.route("/admin/dashboard")
+@admin_required
+def admin_dashboard():
+    stats = {
+        "users": query_db("SELECT COUNT(*) AS total FROM users", one=True)["total"],
+        "projects": query_db("SELECT COUNT(*) AS total FROM projects", one=True)["total"],
+        "opportunities": query_db("SELECT COUNT(*) AS total FROM opportunities", one=True)["total"],
+        "activities": query_db("SELECT COUNT(*) AS total FROM activities", one=True)["total"],
+    }
+    users = query_db(
+        """
+        SELECT
+            u.*,
+            (SELECT COUNT(*) FROM projects p WHERE p.owner_id = u.id) AS project_count,
+            (SELECT COUNT(*) FROM opportunities o WHERE o.posted_by_id = u.id) AS opportunity_count
+        FROM users u
+        ORDER BY u.created_at DESC
+        """
+    )
+    projects = query_db(
+        """
+        SELECT
+            p.*,
+            IFNULL(NULLIF(u.name, ''), u.username) AS owner_name,
+            (SELECT COUNT(*) FROM project_members pm WHERE pm.project_id = p.id) + 1 AS member_count
+        FROM projects p
+        JOIN users u ON u.id = p.owner_id
+        ORDER BY p.created_at DESC
+        LIMIT 10
+        """
+    )
+    opportunities = query_db(
+        """
+        SELECT
+            o.*,
+            IFNULL(NULLIF(u.name, ''), u.username) AS author_name
+        FROM opportunities o
+        JOIN users u ON u.id = o.posted_by_id
+        ORDER BY o.created_at DESC
+        LIMIT 10
+        """
+    )
+    activity = query_db(
+        """
+        SELECT
+            a.*,
+            IFNULL(NULLIF(u.name, ''), u.username) AS actor_name
+        FROM activities a
+        LEFT JOIN users u ON u.id = a.actor_id
+        ORDER BY a.created_at DESC
+        LIMIT 12
+        """
+    )
+    return render_template(
+        "admin/dashboard.html",
+        stats=stats,
+        users=users,
+        projects=projects,
+        opportunities=opportunities,
+        activity=activity,
+    )
+
+
+@app.post("/admin/users/<int:user_id>/delete")
+@admin_required
+def admin_delete_user(user_id: int):
+    admin_user = current_user()
+    user = query_db("SELECT * FROM users WHERE id = ?", (user_id,), one=True)
+    if user is None:
+        abort(404)
+    if user["id"] == admin_user["id"]:
+        flash("You cannot delete the admin account you are currently using.", "danger")
+        return redirect(url_for("admin_dashboard"))
+    if user["role"] == "admin":
+        flash("Deleting another admin is disabled in this MVP.", "danger")
+        return redirect(url_for("admin_dashboard"))
+
+    name = display_name(user)
+    db = get_db()
+    db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    db.commit()
+    log_activity(admin_user["id"], "admin_delete_user", f"Admin removed user '{name}' from the platform.")
+    flash("User deleted successfully.", "success")
+    return redirect(url_for("admin_dashboard"))
+
+
+@app.post("/admin/projects/<int:project_id>/delete")
+@admin_required
+def admin_delete_project(project_id: int):
+    admin_user = current_user()
+    project = query_db("SELECT * FROM projects WHERE id = ?", (project_id,), one=True)
+    if project is None:
+        abort(404)
+
+    db = get_db()
+    db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+    db.commit()
+    log_activity(admin_user["id"], "admin_delete_project", f"Admin archived the project '{project['title']}'.")
+    flash("Project deleted successfully.", "success")
+    return redirect(url_for("admin_dashboard"))
+
+
+@app.post("/admin/opportunities/<int:opportunity_id>/delete")
+@admin_required
+def admin_delete_opportunity(opportunity_id: int):
+    admin_user = current_user()
+    opportunity = query_db("SELECT * FROM opportunities WHERE id = ?", (opportunity_id,), one=True)
+    if opportunity is None:
+        abort(404)
+
+    db = get_db()
+    db.execute("DELETE FROM opportunities WHERE id = ?", (opportunity_id,))
+    db.commit()
+    log_activity(admin_user["id"], "admin_delete_opportunity", f"Admin removed the opportunity '{opportunity['title']}'.")
+    flash("Opportunity deleted successfully.", "success")
+    return redirect(url_for("admin_dashboard"))
+
+
+@app.errorhandler(404)
+def not_found(_error):
+    return render_template("404.html"), 404
+
+
+def bootstrap() -> None:
+    with app.app_context():
+        init_db()
+        seed_data()
+
+
+bootstrap()
+
+
+if __name__ == "__main__":
+    app.run(debug=True, host="0.0.0.0", port=5000)

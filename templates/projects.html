@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}BuildSpace | Projects{% endblock %}
+{% block content %}
+<section class="page-head">
+    <div>
+        <p class="eyebrow">Project collaboration</p>
+        <h1>Create projects and grow your team.</h1>
+        <p>Post your idea, add the stack you are using, and let collaborators discover the roles you still need.</p>
+    </div>
+    <form method="get" class="search-bar">
+        <input type="text" name="q" value="{{ search }}" placeholder="Search title, stack, or open roles">
+        <button type="submit" class="btn btn-primary">Search</button>
+    </form>
+</section>
+
+<div class="content-grid">
+    <form method="post" class="surface form-card">
+        <div class="card-head">
+            <h2>Create a project</h2>
+            <span class="chip">Open for collaborators</span>
+        </div>
+        <label>
+            <span>Project title</span>
+            <input type="text" name="title" placeholder="BuildSpace mobile companion" required>
+        </label>
+        <label>
+            <span>Description</span>
+            <textarea name="description" rows="5" placeholder="What are you building and why?" required></textarea>
+        </label>
+        <label>
+            <span>Tech stack</span>
+            <input type="text" name="tech_stack" placeholder="Python, Flask, SQLite, CSS" required>
+        </label>
+        <label>
+            <span>Stage</span>
+            <select name="stage">
+                <option>Ideation</option>
+                <option selected>Prototype</option>
+                <option>Building</option>
+                <option>Ready for Demo</option>
+            </select>
+        </label>
+        <label>
+            <span>Open roles</span>
+            <input type="text" name="open_roles" placeholder="Backend helper, UI designer, Python tester">
+        </label>
+        <button type="submit" class="btn btn-primary full">Create project</button>
+    </form>
+
+    <section class="stacked-panel">
+        {% for project in projects %}
+            <article class="surface stacked-card">
+                <div class="card-head">
+                    <div>
+                        <h2>{{ project.title }}</h2>
+                        <small>Owner: {{ project.owner_name }} • {{ project.member_count }} members</small>
+                    </div>
+                    <span class="chip">{{ project.stage }}</span>
+                </div>
+                <p>{{ project.description }}</p>
+                <div class="detail-block">
+                    <strong>Tech stack</strong>
+                    <div class="tag-row">
+                        {% for tag in project.tech_stack|tags %}
+                            <span class="tag">{{ tag }}</span>
+                        {% endfor %}
+                    </div>
+                </div>
+                <div class="detail-block">
+                    <strong>Open roles</strong>
+                    <div class="tag-row">
+                        {% for tag in project.open_roles|tags %}
+                            <span class="tag">{{ tag }}</span>
+                        {% else %}
+                            <span class="muted">No open roles listed yet.</span>
+                        {% endfor %}
+                    </div>
+                </div>
+                <div class="card-actions">
+                    <small>{{ project.created_at|pretty_time }}</small>
+                    {% if project.owner_id == current_user.id %}
+                        <span class="chip subtle">You own this project</span>
+                    {% elif project.already_joined %}
+                        <span class="chip subtle">Already joined</span>
+                    {% else %}
+                        <form method="post" action="{{ url_for('join_project', project_id=project.id) }}">
+                            <button type="submit" class="btn btn-secondary">Join project</button>
+                        </form>
+                    {% endif %}
+                </div>
+            </article>
+        {% else %}
+            <article class="surface empty-card">
+                <h3>No projects found.</h3>
+                <p>Create the first project or try a broader search.</p>
+            </article>
+        {% endfor %}
+    </section>
+</div>
+{% endblock %}

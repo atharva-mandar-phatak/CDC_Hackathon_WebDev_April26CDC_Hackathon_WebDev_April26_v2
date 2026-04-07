@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}BuildSpace | Opportunities{% endblock %}
+{% block content %}
+<section class="page-head">
+    <div>
+        <p class="eyebrow">Opportunity board</p>
+        <h1>Post openings, teammate calls, and project roles.</h1>
+        <p>This board helps students discover where they can contribute without hunting across different apps.</p>
+    </div>
+    <form method="get" class="search-bar">
+        <input type="text" name="q" value="{{ search }}" placeholder="Search title, category, or skills">
+        <button type="submit" class="btn btn-primary">Search</button>
+    </form>
+</section>
+
+<div class="content-grid">
+    <form method="post" class="surface form-card">
+        <div class="card-head">
+            <h2>Post an opportunity</h2>
+            <span class="chip">Community discovery</span>
+        </div>
+        <label>
+            <span>Title</span>
+            <input type="text" name="title" placeholder="Need a teammate for a Flask hackathon app" required>
+        </label>
+        <label>
+            <span>Description</span>
+            <textarea name="description" rows="5" placeholder="Describe what you need and what the role looks like." required></textarea>
+        </label>
+        <label>
+            <span>Category</span>
+            <select name="category">
+                <option>Looking for Teammates</option>
+                <option>Hiring for Project Roles</option>
+                <option>Hackathon Team Opening</option>
+            </select>
+        </label>
+        <label>
+            <span>Skills needed</span>
+            <input type="text" name="skills_needed" placeholder="Python, UI design, APIs">
+        </label>
+        <button type="submit" class="btn btn-primary full">Post opportunity</button>
+    </form>
+
+    <section class="stacked-panel">
+        {% for opportunity in opportunities %}
+            <article class="surface stacked-card">
+                <div class="card-head">
+                    <div>
+                        <h2>{{ opportunity.title }}</h2>
+                        <small>By {{ opportunity.author_name }}</small>
+                    </div>
+                    <span class="chip subtle">{{ opportunity.category }}</span>
+                </div>
+                <p>{{ opportunity.description }}</p>
+                <div class="detail-block">
+                    <strong>Skills needed</strong>
+                    <div class="tag-row">
+                        {% for tag in opportunity.skills_needed|tags %}
+                            <span class="tag">{{ tag }}</span>
+                        {% else %}
+                            <span class="muted">No skills listed.</span>
+                        {% endfor %}
+                    </div>
+                </div>
+                <small>{{ opportunity.created_at|pretty_time }}</small>
+            </article>
+        {% else %}
+            <article class="surface empty-card">
+                <h3>No opportunities found.</h3>
+                <p>Post the first one and give the community something to join.</p>
+            </article>
+        {% endfor %}
+    </section>
+</div>
+{% endblock %}

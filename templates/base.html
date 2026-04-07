@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}BuildSpace{% endblock %}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+    <div class="page-shell">
+        <header class="site-header">
+            <div class="container nav-wrap">
+                <a class="brand" href="{{ url_for('index') }}">
+                    <span class="brand-mark">B</span>
+                    <span>
+                        <strong>BuildSpace</strong>
+                        <small>Developer collaboration platform</small>
+                    </span>
+                </a>
+                <nav class="site-nav">
+                    {% if current_user %}
+                        <a href="{{ url_for('dashboard') }}" class="{{ 'active' if request.endpoint == 'dashboard' else '' }}">Dashboard</a>
+                        <a href="{{ url_for('developers') }}" class="{{ 'active' if request.endpoint == 'developers' else '' }}">Developers</a>
+                        <a href="{{ url_for('projects') }}" class="{{ 'active' if request.endpoint == 'projects' else '' }}">Projects</a>
+                        <a href="{{ url_for('opportunities') }}" class="{{ 'active' if request.endpoint == 'opportunities' else '' }}">Opportunities</a>
+                        <a href="{{ url_for('profile') }}" class="{{ 'active' if request.endpoint == 'profile' else '' }}">Profile</a>
+                        {% if current_user['role'] == 'admin' %}
+                            <a href="{{ url_for('admin_dashboard') }}" class="{{ 'active' if request.endpoint == 'admin_dashboard' else '' }}">Admin</a>
+                        {% endif %}
+                        <a href="{{ url_for('logout') }}">Logout</a>
+                    {% else %}
+                        <a href="{{ url_for('index') }}" class="{{ 'active' if request.endpoint == 'index' else '' }}">Home</a>
+                        <a href="{{ url_for('login') }}" class="{{ 'active' if request.endpoint == 'login' else '' }}">Login</a>
+                        <a class="nav-cta" href="{{ url_for('register') }}">Create account</a>
+                    {% endif %}
+                </nav>
+            </div>
+        </header>
+
+        <main class="container main-content">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    <div class="flash-stack">
+                        {% for category, message in messages %}
+                            <div class="flash flash-{{ category }}">{{ message }}</div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            {% endwith %}
+
+            {% block content %}{% endblock %}
+        </main>
+
+        <footer class="site-footer">
+            <div class="container footer-row">
+                <p>BuildSpace MVP for the hackathon. Python-first, understandable, and ready to demo.</p>
+                <p>Admin login: <code>admin / admin</code></p>
+            </div>
+        </footer>
+    </div>
+</body>
+</html>

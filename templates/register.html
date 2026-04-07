@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}BuildSpace | Register{% endblock %}
+{% block content %}
+<section class="auth-grid">
+    <div class="surface auth-copy">
+        <p class="eyebrow">Start your profile</p>
+        <h1>Create your BuildSpace account in a minute.</h1>
+        <p>This MVP is designed so new users can sign up quickly, update their profile, and immediately join projects or post opportunities.</p>
+    </div>
+
+    <form method="post" class="surface form-card auth-form">
+        <div class="card-head">
+            <h2>Create account</h2>
+            <span class="chip">User access</span>
+        </div>
+        <label>
+            <span>Username</span>
+            <input type="text" name="username" placeholder="yourhandle" required>
+        </label>
+        <label>
+            <span>Full name</span>
+            <input type="text" name="name" placeholder="Your name" required>
+        </label>
+        <label>
+            <span>Email</span>
+            <input type="email" name="email" placeholder="you@example.com" required>
+        </label>
+        <label>
+            <span>Password</span>
+            <input type="password" name="password" placeholder="Minimum 4 characters" required>
+        </label>
+        <button type="submit" class="btn btn-primary full">Create account</button>
+        <p class="form-hint">Already have an account? <a href="{{ url_for('login') }}">Log in</a>.</p>
+    </form>
+</section>
+{% endblock %}

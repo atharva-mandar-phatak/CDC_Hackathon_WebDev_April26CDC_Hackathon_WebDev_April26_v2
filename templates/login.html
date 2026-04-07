@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}BuildSpace | Login{% endblock %}
+{% block content %}
+<section class="auth-grid">
+    <div class="surface auth-copy">
+        <p class="eyebrow">Welcome back</p>
+        <h1>Log in and continue building with your community.</h1>
+        <p>Use your personal account or jump into the admin dashboard with the seeded demo credentials.</p>
+        <div class="credential-panel">
+            <span>Seeded admin account</span>
+            <strong>Username: admin</strong>
+            <strong>Password: admin</strong>
+        </div>
+    </div>
+
+    <form method="post" class="surface form-card auth-form">
+        <div class="card-head">
+            <h2>Login</h2>
+            <span class="chip">Role-aware access</span>
+        </div>
+        <label>
+            <span>Username</span>
+            <input type="text" name="username" placeholder="Enter your username" required>
+        </label>
+        <label>
+            <span>Password</span>
+            <input type="password" name="password" placeholder="Enter your password" required>
+        </label>
+        <button type="submit" class="btn btn-primary full">Log in</button>
+        <p class="form-hint">New here? <a href="{{ url_for('register') }}">Create an account</a>.</p>
+    </form>
+</section>
+{% endblock %}

@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% block title %}BuildSpace | Dashboard{% endblock %}
+{% block content %}
+<section class="page-head">
+    <div>
+        <p class="eyebrow">User dashboard</p>
+        <h1>Welcome back, {{ current_user.name }}.</h1>
+        <p>Your personal workspace to grow your profile, find teammates, and keep your projects moving.</p>
+    </div>
+    <div class="quick-actions">
+        <a class="btn btn-primary" href="{{ url_for('projects') }}">Create or join projects</a>
+        <a class="btn btn-secondary" href="{{ url_for('opportunities') }}">Post opportunity</a>
+    </div>
+</section>
+
+<section class="stats-grid">
+    <article class="stat-card">
+        <span>{{ stats.profile_completion }}%</span>
+        <p>Profile completion</p>
+    </article>
+    <article class="stat-card">
+        <span>{{ stats.owned_projects }}</span>
+        <p>Projects created</p>
+    </article>
+    <article class="stat-card">
+        <span>{{ stats.joined_projects }}</span>
+        <p>Projects joined</p>
+    </article>
+    <article class="stat-card">
+        <span>{{ stats.posted_opportunities }}</span>
+        <p>Opportunities posted</p>
+    </article>
+</section>
+
+<div class="dashboard-grid">
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h2>Profile snapshot</h2>
+            <a href="{{ url_for('profile') }}">Edit profile</a>
+        </div>
+        <p class="profile-bio">{{ current_user.bio or 'Add a short bio to help others understand your interests and strengths.' }}</p>
+        <div class="detail-block">
+            <strong>Skills</strong>
+            <div class="tag-row">
+                {% for tag in current_user.skills|tags %}
+                    <span class="tag">{{ tag }}</span>
+                {% else %}
+                    <span class="muted">No skills added yet.</span>
+                {% endfor %}
+            </div>
+        </div>
+        <div class="detail-block">
+            <strong>Interests</strong>
+            <div class="tag-row">
+                {% for tag in current_user.interests|tags %}
+                    <span class="tag">{{ tag }}</span>
+                {% else %}
+                    <span class="muted">No interests added yet.</span>
+                {% endfor %}
+            </div>
+        </div>
+    </section>
+
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h2>Your projects</h2>
+            <a href="{{ url_for('projects') }}">Manage</a>
+        </div>
+        <div class="split-list">
+            <div>
+                <h3>Created by you</h3>
+                {% for project in owned_projects %}
+                    <article class="list-card">
+                        <div class="card-head">
+                            <h4>{{ project.title }}</h4>
+                            <span class="chip">{{ project.stage }}</span>
+                        </div>
+                        <small>{{ project.member_count }} members • {{ project.created_at|pretty_time }}</small>
+                    </article>
+                {% else %}
+                    <p class="empty-state">No created projects yet.</p>
+                {% endfor %}
+            </div>
+            <div>
+                <h3>Joined by you</h3>
+                {% for project in joined_projects %}
+                    <article class="list-card">
+                        <div class="card-head">
+                            <h4>{{ project.title }}</h4>
+                            <span class="chip subtle">Owner: {{ project.owner_name }}</span>
+                        </div>
+                        <small>{{ project.created_at|pretty_time }}</small>
+                    </article>
+                {% else %}
+                    <p class="empty-state">You have not joined any projects yet.</p>
+                {% endfor %}
+            </div>
+        </div>
+    </section>
+
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h2>Suggested projects</h2>
+            <a href="{{ url_for('developers') }}">Find developers</a>
+        </div>
+        {% for project in suggested_projects %}
+            <article class="list-card">
+                <div class="card-head">
+                    <h4>{{ project.title }}</h4>
+                    <span class="chip">{{ project.stage }}</span>
+                </div>
+                <p>{{ project.description }}</p>
+                <div class="tag-row">
+                    {% for tag in project.tech_stack|tags %}
+                        <span class="tag">{{ tag }}</span>
+                    {% endfor %}
+                </div>
+                <small>Owner: {{ project.owner_name }} • {{ project.member_count }} members</small>
+            </article>
+        {% else %}
+            <p class="empty-state">You are already connected to every available project. Nice work.</p>
+        {% endfor %}
+    </section>
+
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h2>Community feed</h2>
+            <a href="{{ url_for('opportunities') }}">Explore board</a>
+        </div>
+        {% for item in community_feed %}
+            <article class="feed-item">
+                <strong>{{ item.actor_name or 'Community' }}</strong>
+                <p>{{ item.message }}</p>
+                <small>{{ item.created_at|pretty_time }}</small>
+            </article>
+        {% else %}
+            <p class="empty-state">Community activity will appear here.</p>
+        {% endfor %}
+    </section>
+</div>
+{% endblock %}

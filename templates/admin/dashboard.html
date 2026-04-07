@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}BuildSpace | Admin Dashboard{% endblock %}
+{% block content %}
+<section class="page-head">
+    <div>
+        <p class="eyebrow">Admin dashboard</p>
+        <h1>Platform oversight and management.</h1>
+        <p>Admins can monitor users, projects, opportunities, and activity across the whole platform.</p>
+    </div>
+    <div class="credential-panel compact-panel">
+        <span>Current role</span>
+        <strong>{{ current_user.role|title }}</strong>
+    </div>
+</section>
+
+<section class="stats-grid">
+    <article class="stat-card">
+        <span>{{ stats.users }}</span>
+        <p>Total users</p>
+    </article>
+    <article class="stat-card">
+        <span>{{ stats.projects }}</span>
+        <p>Total projects</p>
+    </article>
+    <article class="stat-card">
+        <span>{{ stats.opportunities }}</span>
+        <p>Total opportunities</p>
+    </article>
+    <article class="stat-card">
+        <span>{{ stats.activities }}</span>
+        <p>Feed events</p>
+    </article>
+</section>
+
+<div class="admin-grid">
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h2>User management</h2>
+            <span class="chip">Admin only</span>
+        </div>
+        <div class="table-like">
+            {% for user in users %}
+                <div class="table-row">
+                    <div>
+                        <strong>{{ user.name }}</strong>
+                        <p>@{{ user.username }} • {{ user.email }}</p>
+                        <small>{{ user.role|title }} • {{ user.project_count }} projects • {{ user.opportunity_count }} opportunities</small>
+                    </div>
+                    {% if user.role != 'admin' %}
+                        <form method="post" action="{{ url_for('admin_delete_user', user_id=user.id) }}">
+                            <button type="submit" class="btn btn-danger">Delete</button>
+                        </form>
+                    {% else %}
+                        <span class="chip subtle">Protected</span>
+                    {% endif %}
+                </div>
+            {% endfor %}
+        </div>
+    </section>
+
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h2>Project moderation</h2>
+            <span class="chip">Latest 10</span>
+        </div>
+        <div class="table-like">
+            {% for project in projects %}
+                <div class="table-row">
+                    <div>
+                        <strong>{{ project.title }}</strong>
+                        <p>{{ project.owner_name }} • {{ project.stage }}</p>
+                        <small>{{ project.member_count }} members • {{ project.created_at|pretty_time }}</small>
+                    </div>
+                    <form method="post" action="{{ url_for('admin_delete_project', project_id=project.id) }}">
+                        <button type="submit" class="btn btn-danger">Delete</button>
+                    </form>
+                </div>
+            {% endfor %}
+        </div>
+    </section>
+
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h2>Opportunity moderation</h2>
+            <span class="chip">Latest 10</span>
+        </div>
+        <div class="table-like">
+            {% for opportunity in opportunities %}
+                <div class="table-row">
+                    <div>
+                        <strong>{{ opportunity.title }}</strong>
+                        <p>{{ opportunity.author_name }} • {{ opportunity.category }}</p>
+                        <small>{{ opportunity.created_at|pretty_time }}</small>
+                    </div>
+                    <form method="post" action="{{ url_for('admin_delete_opportunity', opportunity_id=opportunity.id) }}">
+                        <button type="submit" class="btn btn-danger">Delete</button>
+                    </form>
+                </div>
+            {% endfor %}
+        </div>
+    </section>
+
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h2>Platform feed</h2>
+            <span class="chip">Live narrative</span>
+        </div>
+        {% for item in activity %}
+            <article class="feed-item">
+                <strong>{{ item.actor_name or 'Community' }}</strong>
+                <p>{{ item.message }}</p>
+                <small>{{ item.created_at|pretty_time }}</small>
+            </article>
+        {% else %}
+            <p class="empty-state">No activity has been logged yet.</p>
+        {% endfor %}
+    </section>
+</div>
+{% endblock %}
