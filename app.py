@@ -99,6 +99,29 @@ def seed_data() -> None:
 
     admin_id = admin["id"]
 
+    demo_user = query_db("SELECT * FROM users WHERE username = ?", ("demo_user",), one=True)
+    if demo_user is None:
+        db.execute(
+            """
+            INSERT INTO users (username, name, email, password_hash, role, bio, skills, interests)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "demo_user",
+                "Demo User",
+                "demo@buildspace.local",
+                generate_password_hash("demo"),
+                "user",
+                "Demo user for testing opportunities.",
+                "Python, Flask",
+                "Hackathons",
+            ),
+        )
+        db.commit()
+        demo_user = query_db("SELECT * FROM users WHERE username = ?", ("demo_user",), one=True)
+
+    demo_id = demo_user["id"]
+
     project_count = query_db("SELECT COUNT(*) AS total FROM projects", one=True)["total"]
     if project_count == 0:
         seed_projects = [
@@ -118,6 +141,14 @@ def seed_data() -> None:
                 "Python contributors, Docs writer, Outreach lead",
                 admin_id,
             ),
+            (
+                "Campus Connect",
+                "A platform to connect students for study groups and project collaborations.",
+                "React, Node.js, MongoDB",
+                "Ideation",
+                "Backend developer, UI designer",
+                demo_id,
+            ),
         ]
         db.executemany(
             """
@@ -127,8 +158,9 @@ def seed_data() -> None:
             seed_projects,
         )
         db.commit()
-        for project in query_db("SELECT id, title FROM projects ORDER BY id ASC LIMIT 2"):
-            log_activity(admin_id, "project_seed", f"Admin launched the demo project '{project['title']}'.", "project", project["id"])
+        for project in query_db("SELECT id, title, owner_id FROM projects ORDER BY id ASC LIMIT 3"):
+            owner_name = "Admin" if project["owner_id"] == admin_id else "Demo user"
+            log_activity(admin_id, "project_seed", f"{owner_name} launched the demo project '{project['title']}'.", "project", project["id"])
 
     opportunity_count = query_db("SELECT COUNT(*) AS total FROM opportunities", one=True)["total"]
     if opportunity_count == 0:
@@ -145,7 +177,7 @@ def seed_data() -> None:
                 "Seeking student developers interested in turning fragmented project discovery into a friendlier community platform.",
                 "Looking for Teammates",
                 "Python, Flask, Documentation",
-                admin_id,
+                demo_id,
             ),
         ]
         db.executemany(
@@ -156,11 +188,12 @@ def seed_data() -> None:
             seed_opportunities,
         )
         db.commit()
-        for opportunity in query_db("SELECT id, title FROM opportunities ORDER BY id ASC LIMIT 2"):
+        for opportunity in query_db("SELECT id, title, posted_by_id FROM opportunities ORDER BY id ASC LIMIT 2"):
+            poster_name = "Admin" if opportunity["posted_by_id"] == admin_id else "Demo user"
             log_activity(
-                admin_id,
+                opportunity["posted_by_id"],
                 "opportunity_seed",
-                f"Admin posted the opportunity '{opportunity['title']}'.",
+                f"{poster_name} posted the opportunity '{opportunity['title']}'.",
                 "opportunity",
                 opportunity["id"],
             )
@@ -650,15 +683,59 @@ def opportunities():
         """
         SELECT
             o.*,
-            IFNULL(NULLIF(u.name, ''), u.username) AS author_name
+            IFNULL(NULLIF(u.name, ''), u.username) AS author_name,
+            (SELECT COUNT(*) FROM opportunity_applications oa WHERE oa.opportunity_id = o.id) AS applicant_count,
+            EXISTS(
+                SELECT 1
+                FROM opportunity_applications oa2
+                WHERE oa2.opportunity_id = o.id AND oa2.user_id = ?
+            ) AS already_applied
         FROM opportunities o
         JOIN users u ON u.id = o.posted_by_id
         WHERE (? = '' OR o.title LIKE ? OR o.description LIKE ? OR o.category LIKE ? OR o.skills_needed LIKE ?)
         ORDER BY o.created_at DESC
         """,
-        (search, like_term, like_term, like_term, like_term),
+        (user["id"], search, like_term, like_term, like_term, like_term),
     )
     return render_template("opportunities.html", opportunities=opportunity_rows, search=search)
+
+
+@app.post("/opportunities/<int:opportunity_id>/apply")
+@login_required
+def apply_opportunity(opportunity_id: int):
+    user = current_user()
+    opportunity = query_db("SELECT * FROM opportunities WHERE id = ?", (opportunity_id,), one=True)
+    if opportunity is None:
+        abort(404)
+
+    if opportunity["posted_by_id"] == user["id"]:
+        flash("You posted this opportunity already.", "warning")
+        return redirect(url_for("opportunities"))
+
+    existing_application = query_db(
+        "SELECT id FROM opportunity_applications WHERE opportunity_id = ? AND user_id = ?",
+        (opportunity_id, user["id"]),
+        one=True,
+    )
+    if existing_application:
+        flash("You have already applied to this opportunity.", "warning")
+        return redirect(url_for("opportunities"))
+
+    db = get_db()
+    db.execute(
+        "INSERT INTO opportunity_applications (opportunity_id, user_id) VALUES (?, ?)",
+        (opportunity_id, user["id"]),
+    )
+    db.commit()
+    log_activity(
+        user["id"],
+        "opportunity_applied",
+        f"{display_name(user)} applied to the opportunity '{opportunity['title']}'.",
+        "opportunity",
+        opportunity_id,
+    )
+    flash("Application submitted successfully.", "success")
+    return redirect(url_for("opportunities"))
 
 
 @app.route("/admin")
