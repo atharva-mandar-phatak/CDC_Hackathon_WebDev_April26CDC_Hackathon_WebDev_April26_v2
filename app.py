@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
 
-from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+import requests
+from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -15,6 +17,24 @@ app.config.update(
     SECRET_KEY="buildspace-hackathon-secret",
     DATABASE=str(BASE_DIR / "buildspace.db"),
 )
+
+
+def load_dotenv() -> None:
+    env_path = BASE_DIR / ".env"
+    if not env_path.exists():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and value:
+            os.environ.setdefault(key, value)
+
+
+load_dotenv()
 
 
 def get_db() -> sqlite3.Connection:
@@ -53,6 +73,141 @@ def display_name(user) -> str:
         return "Community"
     name = (user["name"] or "").strip()
     return name or user["username"]
+
+
+def get_gemini_api_key() -> str | None:
+    return os.environ.get("GEMINI_API_KEY")
+
+
+def get_site_assistant_context() -> str:
+    opportunities = query_db(
+        """
+        SELECT
+            o.title,
+            o.description,
+            o.category,
+            o.skills_needed,
+            IFNULL(NULLIF(u.name, ''), u.username) AS author_name
+        FROM opportunities o
+        JOIN users u ON u.id = o.posted_by_id
+        ORDER BY o.created_at DESC
+        LIMIT 6
+        """
+    )
+    projects = query_db(
+        """
+        SELECT
+            p.title,
+            p.description,
+            p.tech_stack,
+            p.stage,
+            p.open_roles,
+            IFNULL(NULLIF(u.name, ''), u.username) AS owner_name
+        FROM projects p
+        JOIN users u ON u.id = p.owner_id
+        ORDER BY p.created_at DESC
+        LIMIT 6
+        """
+    )
+    summary_lines = [
+        "BuildSpace site context for the assistant:",
+        "The assistant should use this information to help users discover opportunities and collaborations.",
+    ]
+    developer_count = query_db("SELECT COUNT(*) AS total FROM users WHERE role = 'user'", one=True)["total"]
+    opportunity_count = query_db("SELECT COUNT(*) AS total FROM opportunities", one=True)["total"]
+    project_count = query_db("SELECT COUNT(*) AS total FROM projects", one=True)["total"]
+    summary_lines.append(f"Developers on the platform: {developer_count}.")
+    summary_lines.append(f"Open opportunities: {opportunity_count}.")
+    summary_lines.append(f"Active projects: {project_count}.")
+
+    if projects:
+        summary_lines.append("\nTop projects:")
+        for project in projects:
+            summary_lines.append(
+                f"- {project['title']} (stage: {project['stage']}) by {project['owner_name']}. "
+                f"Tech stack: {project['tech_stack']}. Roles: {project['open_roles'] or 'Not specified'}. "
+                f"Description: {project['description']}"
+            )
+    else:
+        summary_lines.append("- There are no seeded projects currently available.")
+
+    if opportunities:
+        summary_lines.append("\nOpen opportunities:")
+        for opportunity in opportunities:
+            summary_lines.append(
+                f"- {opportunity['title']} ({opportunity['category']}) posted by {opportunity['author_name']}. "
+                f"Skills needed: {opportunity['skills_needed'] or 'Not specified'}. "
+                f"Description: {opportunity['description']}"
+            )
+    else:
+        summary_lines.append("- There are no seeded opportunities currently available.")
+
+    summary_lines.append(
+        "Use this contextual information only to answer questions about opportunities, collaborations, projects, and the BuildSpace platform. "
+        "If a question is outside of this context, politely explain that the assistant only knows about the current site data."
+    )
+    return "\n".join(summary_lines)
+
+
+def extract_gemini_response_text(api_response: dict) -> str | None:
+    candidates = api_response.get("candidates")
+    if isinstance(candidates, list) and candidates:
+        first_candidate = candidates[0]
+        if isinstance(first_candidate, dict):
+            content = first_candidate.get("content")
+            if isinstance(content, dict):
+                parts = content.get("parts")
+                if isinstance(parts, list) and parts:
+                    first_part = parts[0]
+                    if isinstance(first_part, dict):
+                        if text := first_part.get("text"):
+                            return text.strip()
+    return None
+
+
+def generate_assistant_response(user_message: str, context: str) -> str:
+    api_key = get_gemini_api_key()
+    if not api_key:
+        raise RuntimeError(
+            "The assistant is not configured. Please set GEMINI_API_KEY in a local .env file."
+        )
+
+    system_prompt = (
+        "You are the BuildSpace helper assistant."
+        "project collaboration options, required skills, and how users can take action on the site. Keep answers friendly, accurate, concise, and relevant. "
+        "Do not fabricate information outside the given BuildSpace context. If the question is not about this site, explain that you can only answer based on BuildSpace data."
+    )
+    full_prompt = (
+        f"{system_prompt}\n\nContext:\n{context}\n\nUser question: {user_message}\n"
+        "Answer with the most useful information and mention where the user can find more details on the site if needed."
+    )
+
+    response = requests.post(
+        f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}",
+        headers={
+            "Content-Type": "application/json",
+        },
+        json={
+            "contents": [
+                {
+                    "parts": [
+                        {
+                            "text": full_prompt
+                        }
+                    ]
+                }
+            ],
+            "generationConfig": {
+                "temperature": 0.2,
+                "maxOutputTokens": 450,
+            },
+        },
+        timeout=100,
+    )
+    response.raise_for_status()
+    api_data = response.json()
+    assistant_text = extract_gemini_response_text(api_data)
+    return assistant_text or "I wasn't able to produce a helpful answer from the assistant. Please try again with a different question."
 
 
 def log_activity(
@@ -542,6 +697,37 @@ def profile():
     )
 
 
+@app.route("/developer/<username>")
+def view_profile(username: str):
+    profile_user = query_db("SELECT * FROM users WHERE username = ?", (username,), one=True)
+    if profile_user is None:
+        abort(404)
+
+    created_projects = query_db(
+        "SELECT id, title, stage, created_at FROM projects WHERE owner_id = ? ORDER BY created_at DESC LIMIT 6",
+        (profile_user["id"],),
+    )
+    joined_projects = query_db(
+        """
+        SELECT p.id, p.title, p.stage, p.created_at
+        FROM project_members pm
+        JOIN projects p ON p.id = pm.project_id
+        WHERE pm.user_id = ?
+        ORDER BY pm.joined_at DESC
+        LIMIT 6
+        """,
+        (profile_user["id"],),
+    )
+    return render_template(
+        "public_profile.html",
+        profile_user=profile_user,
+        completion=profile_completion(profile_user),
+        created_projects=created_projects,
+        joined_projects=joined_projects,
+        is_public=True,
+    )
+
+
 @app.route("/developers")
 @login_required
 def developers():
@@ -860,6 +1046,42 @@ def admin_delete_opportunity(opportunity_id: int):
     log_activity(admin_user["id"], "admin_delete_opportunity", f"Admin removed the opportunity '{opportunity['title']}'.")
     flash("Opportunity deleted successfully.", "success")
     return redirect(url_for("admin_dashboard"))
+
+
+@app.route("/assistant/chat", methods=["POST"])
+def assistant_chat():
+    payload = request.get_json(silent=True) or {}
+    user_query = (payload.get("query") or "").strip()
+    if not user_query:
+        return jsonify({"error": "Please enter a question for the assistant."}), 400
+
+    try:
+        assistant_reply = generate_assistant_response(user_query, get_site_assistant_context())
+    except RuntimeError as exc:
+        return jsonify({"error": str(exc)}), 500
+    except requests.HTTPError as exc:
+        error_detail = "The assistant service is unavailable right now. Please try again in a few moments."
+        response = exc.response
+        if response is not None:
+            try:
+                payload = response.json()
+                if isinstance(payload, dict):
+                    error_msg = payload.get("error") or {}
+                    if isinstance(error_msg, dict):
+                        error_detail = error_msg.get("message", error_detail)
+                    else:
+                        error_detail = str(error_msg) or error_detail
+            except ValueError:
+                error_detail = response.text or error_detail
+        return jsonify({"error": f"Gemini API error: {error_detail}"}), response.status_code if response is not None else 502
+    except requests.RequestException:
+        return jsonify(
+            {
+                "error": "The assistant service is unavailable right now. Please try again in a few moments."
+            }
+        ), 502
+
+    return jsonify({"reply": assistant_reply})
 
 
 @app.errorhandler(404)

@@ -50,6 +50,9 @@
         <article class="surface stacked-card">
             <div class="card-head">
                 <h2>Your visible profile</h2>
+                <button id="shareProfileBtn" class="btn btn-secondary" style="padding: 0.65rem 1rem;" type="button">
+                    🔗 Share
+                </button>
             </div>
             <p class="profile-bio">{{ profile_user.bio or 'Add a short introduction so people understand what you enjoy building.' }}</p>
             <div class="detail-block">
@@ -105,4 +108,54 @@
         </article>
     </section>
 </div>
+
+<div id="shareToast" class="share-toast" hidden>
+    <span id="shareToastText">Profile link copied to clipboard!</span>
+</div>
+
+<script>
+    (function () {
+        const shareBtn = document.getElementById("shareProfileBtn");
+        const toast = document.getElementById("shareToast");
+        const toastText = document.getElementById("shareToastText");
+
+        if (shareBtn) {
+            shareBtn.addEventListener("click", async function () {
+                const username = "{{ profile_user.username }}";
+                const name = "{{ profile_user.name or profile_user.username }}";
+                const profileUrl = window.location.origin + "/developer/" + encodeURIComponent(username);
+
+                try {
+                    if (navigator.share) {
+                        await navigator.share({
+                            title: `Check out ${name}'s profile on BuildSpace`,
+                            text: `I'm collaborating with ${name} on BuildSpace. Check out their profile!`,
+                            url: profileUrl,
+                        });
+                    } else {
+                        await navigator.clipboard.writeText(profileUrl);
+                        toastText.textContent = "Profile link copied to clipboard!";
+                        toast.removeAttribute("hidden");
+                        setTimeout(() => {
+                            toast.setAttribute("hidden", "");
+                        }, 2500);
+                    }
+                } catch (error) {
+                    if (error.name !== "AbortError") {
+                        try {
+                            await navigator.clipboard.writeText(profileUrl);
+                            toastText.textContent = "Profile link copied to clipboard!";
+                            toast.removeAttribute("hidden");
+                            setTimeout(() => {
+                                toast.setAttribute("hidden", "");
+                            }, 2500);
+                        } catch (clipboardError) {
+                            alert("Failed to copy. Please try again.");
+                        }
+                    }
+                }
+            });
+        }
+    })();
+</script>
 {% endblock %}

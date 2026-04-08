@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block title %}{{ profile_user.name or profile_user.username }} | BuildSpace{% endblock %}
+{% block content %}
+<section class="page-head">
+    <div>
+        <p class="eyebrow">Developer profile</p>
+        <h1>{{ profile_user.name or profile_user.username }}</h1>
+        <p>@{{ profile_user.username }}</p>
+    </div>
+    <div>
+        <button id="shareProfileBtn" class="btn btn-secondary" type="button">
+            <span>🔗</span> Share profile
+        </button>
+    </div>
+</section>
+
+<div id="shareToast" class="share-toast" hidden>
+    <span id="shareToastText">Profile link copied to clipboard!</span>
+</div>
+
+<section class="surface stacked-card">
+    <div class="card-head">
+        <h2>About</h2>
+    </div>
+    <p class="profile-bio">{{ profile_user.bio or 'This developer hasn\'t added a bio yet.' }}</p>
+    <div class="detail-block">
+        <strong>Skills</strong>
+        <div class="tag-row">
+            {% for tag in profile_user.skills|tags %}
+                <span class="tag">{{ tag }}</span>
+            {% else %}
+                <span class="muted">Skills not specified.</span>
+            {% endfor %}
+        </div>
+    </div>
+    <div class="detail-block">
+        <strong>Interests</strong>
+        <div class="tag-row">
+            {% for tag in profile_user.interests|tags %}
+                <span class="tag">{{ tag }}</span>
+            {% else %}
+                <span class="muted">Interests not specified.</span>
+            {% endfor %}
+        </div>
+    </div>
+</section>
+
+<section class="surface stacked-card">
+    <div class="card-head">
+        <h2>Project history</h2>
+    </div>
+    <div class="split-list">
+        <div>
+            <h3>Created</h3>
+            {% for project in created_projects %}
+                <article class="list-card">
+                    <h4>{{ project.title }}</h4>
+                    <small>{{ project.stage }} • {{ project.created_at|pretty_time }}</small>
+                </article>
+            {% else %}
+                <p class="empty-state">No created projects.</p>
+            {% endfor %}
+        </div>
+        <div>
+            <h3>Joined</h3>
+            {% for project in joined_projects %}
+                <article class="list-card">
+                    <h4>{{ project.title }}</h4>
+                    <small>{{ project.stage }} • {{ project.created_at|pretty_time }}</small>
+                </article>
+            {% else %}
+                <p class="empty-state">No joined projects.</p>
+            {% endfor %}
+        </div>
+    </div>
+</section>
+
+<script>
+    (function () {
+        const shareBtn = document.getElementById("shareProfileBtn");
+        const toast = document.getElementById("shareToast");
+        const toastText = document.getElementById("shareToastText");
+
+        if (shareBtn) {
+            shareBtn.addEventListener("click", async function () {
+                const profileUrl = window.location.href;
+                const username = "{{ profile_user.username }}";
+                const name = "{{ profile_user.name or profile_user.username }}";
+
+                try {
+                    if (navigator.share) {
+                        await navigator.share({
+                            title: `Check out ${name}'s profile on BuildSpace`,
+                            text: `I'm collaborating with ${name} on BuildSpace. Check out their profile!`,
+                            url: profileUrl,
+                        });
+                    } else {
+                        await navigator.clipboard.writeText(profileUrl);
+                        toastText.textContent = "Profile link copied to clipboard!";
+                        toast.removeAttribute("hidden");
+                        setTimeout(() => {
+                            toast.setAttribute("hidden", "");
+                        }, 2500);
+                    }
+                } catch (error) {
+                    if (error.name !== "AbortError") {
+                        try {
+                            await navigator.clipboard.writeText(profileUrl);
+                            toastText.textContent = "Profile link copied to clipboard!";
+                            toast.removeAttribute("hidden");
+                            setTimeout(() => {
+                                toast.setAttribute("hidden", "");
+                            }, 2500);
+                        } catch (clipboardError) {
+                            alert("Failed to copy. Please try again.");
+                        }
+                    }
+                }
+            });
+        }
+    })();
+</script>
+{% endblock %}

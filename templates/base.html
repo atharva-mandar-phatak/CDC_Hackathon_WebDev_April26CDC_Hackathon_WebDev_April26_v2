@@ -21,6 +21,9 @@
                     </span>
                 </a>
                 <nav class="site-nav">
+                    <button id="themeToggle" class="theme-toggle" type="button" aria-label="Toggle dark mode">
+                        <span class="theme-toggle-icon">🌙</span>
+                    </button>
                     {% if current_user %}
                         <a href="{{ url_for('dashboard') }}" class="{{ 'active' if request.endpoint == 'dashboard' else '' }}">Dashboard</a>
                         <a href="{{ url_for('developers') }}" class="{{ 'active' if request.endpoint == 'developers' else '' }}">Developers</a>
@@ -61,5 +64,157 @@
             </div>
         </footer>
     </div>
+
+    <button id="assistantLauncher" class="assistant-launcher" type="button" aria-label="Open BuildSpace assistant">
+        <span>Assistant</span>
+    </button>
+
+    <div class="assistant-panel" id="assistantPanel" aria-hidden="true">
+        <div class="assistant-shell surface">
+            <div class="assistant-header">
+                <div>
+                    <strong>BuildSpace helper</strong>
+                    <p>Ask about opportunities, projects, or collaborations on this platform.</p>
+                </div>
+                <button id="assistantClose" class="assistant-close" type="button" aria-label="Close assistant">&times;</button>
+            </div>
+            <div class="assistant-messages" id="assistantMessages">
+                <div class="assistant-message assistant-message-system">
+                    Hi! I can help you discover available opportunities, collaboration options, and the best pages to use.
+                </div>
+            </div>
+            <form id="assistantForm" class="assistant-form">
+                <input id="assistantQuery" type="text" placeholder="Ask about opportunities or collaborations..." autocomplete="off" />
+                <button type="submit">Send</button>
+            </form>
+            <p class="assistant-hint">This assistant uses current site information to answer questions about projects and opportunities.</p>
+        </div>
+    </div>
+
+    <script>
+        // Theme Toggle
+        (function () {
+            const themeToggle = document.getElementById("themeToggle");
+            const html = document.documentElement;
+            const THEME_STORAGE_KEY = "buildspace-theme";
+
+            function setTheme(theme) {
+                html.setAttribute("data-theme", theme);
+                localStorage.setItem(THEME_STORAGE_KEY, theme);
+                updateToggleIcon(theme);
+            }
+
+            function updateToggleIcon(theme) {
+                const icon = themeToggle.querySelector(".theme-toggle-icon");
+                icon.textContent = theme === "dark" ? "☀️" : "🌙";
+                themeToggle.setAttribute("aria-label", theme === "dark" ? "Switch to light mode" : "Switch to dark mode");
+            }
+
+            function initTheme() {
+                const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+                const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+                const theme = savedTheme || (prefersDark ? "dark" : "light");
+                setTheme(theme);
+            }
+
+            themeToggle.addEventListener("click", function () {
+                const currentTheme = html.getAttribute("data-theme") || "light";
+                const newTheme = currentTheme === "dark" ? "light" : "dark";
+                setTheme(newTheme);
+            });
+
+            initTheme();
+        })();
+
+        // Assistant Chat
+        (function () {
+            const launcher = document.getElementById("assistantLauncher");
+            const panel = document.getElementById("assistantPanel");
+            const closeButton = document.getElementById("assistantClose");
+            const form = document.getElementById("assistantForm");
+            const input = document.getElementById("assistantQuery");
+            const messages = document.getElementById("assistantMessages");
+
+            function setPanelVisible(visible) {
+                panel.classList.toggle("assistant-panel-visible", visible);
+                panel.setAttribute("aria-hidden", (!visible).toString());
+                if (visible) {
+                    input.focus();
+                }
+            }
+
+            function appendMessage(text, messageType) {
+                const message = document.createElement("div");
+                message.className = `assistant-message assistant-message-${messageType}`;
+                message.textContent = text;
+                messages.appendChild(message);
+                messages.scrollTop = messages.scrollHeight;
+            }
+
+            function setLoading(isLoading) {
+                input.disabled = isLoading;
+                form.querySelector("button").disabled = isLoading;
+            }
+
+            launcher.addEventListener("click", function () {
+                setPanelVisible(true);
+            });
+
+            closeButton.addEventListener("click", function () {
+                setPanelVisible(false);
+            });
+
+            panel.addEventListener("click", function (event) {
+                if (event.target === panel) {
+                    setPanelVisible(false);
+                }
+            });
+
+            document.addEventListener("keydown", function (event) {
+                if (event.key === "Escape" && panel.classList.contains("assistant-panel-visible")) {
+                    setPanelVisible(false);
+                }
+            });
+
+            form.addEventListener("submit", async function (event) {
+                event.preventDefault();
+                const query = input.value.trim();
+                if (!query) {
+                    return;
+                }
+                appendMessage(query, "user");
+                input.value = "";
+                setLoading(true);
+                appendMessage("Looking for the best answer...", "system");
+
+                try {
+                    const response = await fetch("{{ url_for('assistant_chat') }}", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ query }),
+                    });
+                    const data = await response.json();
+                    const loadingMessage = messages.querySelector(".assistant-message-system:last-child");
+                    if (loadingMessage) {
+                        loadingMessage.remove();
+                    }
+                    if (!response.ok) {
+                        appendMessage(data.error || "The assistant could not answer that right now.", "error");
+                    } else {
+                        appendMessage(data.reply || "The assistant did not return a response.", "assistant");
+                    }
+                } catch (error) {
+                    const loadingMessage = messages.querySelector(".assistant-message-system:last-child");
+                    if (loadingMessage) {
+                        loadingMessage.remove();
+                    }
+                    appendMessage("Unable to connect to the assistant. Please try again later.", "error");
+                } finally {
+                    setLoading(false);
+                    input.focus();
+                }
+            });
+        })();
+    </script>
 </body>
 </html>
