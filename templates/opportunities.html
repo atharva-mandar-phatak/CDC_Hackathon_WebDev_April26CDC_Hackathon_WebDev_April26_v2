@@ -48,7 +48,10 @@
                 <div class="card-head">
                     <div>
                         <h2>{{ opportunity.title }}</h2>
-                        <small>By {{ opportunity.author_name }}</small>
+                        <small>
+                            By {{ opportunity.author_name }} &middot;
+                            {{ opportunity.applicant_count }} applicant{{ '' if opportunity.applicant_count == 1 else 's' }}
+                        </small>
                     </div>
                     <span class="chip subtle">{{ opportunity.category }}</span>
                 </div>
