@@ -30,6 +30,18 @@
         <span>{{ stats.posted_opportunities }}</span>
         <p>Opportunities posted</p>
     </article>
+    <article class="stat-card">
+        <span>{{ stats.connections }}</span>
+        <p>Connections built</p>
+    </article>
+    <article class="stat-card">
+        <span>{{ stats.pending_requests }}</span>
+        <p>Pending requests</p>
+    </article>
+    <article class="stat-card">
+        <span>{{ stats.applications_sent }}</span>
+        <p>Applications sent</p>
+    </article>
 </section>
 
 <div class="dashboard-grid">
@@ -124,6 +136,40 @@
 
     <section class="surface stacked-card">
         <div class="card-head">
+            <h2>Connection requests</h2>
+            <a href="{{ url_for('connections') }}">Open network</a>
+        </div>
+        {% for request in incoming_requests %}
+            <article class="list-card">
+                <div class="card-head">
+                    <div>
+                        <h4>{{ request.name }}</h4>
+                        <small>@{{ request.username }}</small>
+                    </div>
+                    <span class="chip">New</span>
+                </div>
+                <p>{{ request.bio or 'Interested in collaborating on student projects.' }}</p>
+                <div class="tag-row">
+                    {% for tag in request.skills|tags %}
+                        <span class="tag">{{ tag }}</span>
+                    {% endfor %}
+                </div>
+                <div class="card-actions">
+                    <form method="post" action="{{ url_for('accept_connection_request', request_id=request.id) }}">
+                        <button type="submit" class="btn btn-primary">Accept</button>
+                    </form>
+                    <form method="post" action="{{ url_for('reject_connection_request', request_id=request.id) }}">
+                        <button type="submit" class="btn btn-secondary">Decline</button>
+                    </form>
+                </div>
+            </article>
+        {% else %}
+            <p class="empty-state">No pending requests right now.</p>
+        {% endfor %}
+    </section>
+
+    <section class="surface stacked-card">
+        <div class="card-head">
             <h2>Community feed</h2>
             <a href="{{ url_for('opportunities') }}">Explore board</a>
         </div>
@@ -135,6 +181,66 @@
             </article>
         {% else %}
             <p class="empty-state">Community activity will appear here.</p>
+        {% endfor %}
+    </section>
+
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h2>People you may know</h2>
+            <a href="{{ url_for('developers') }}">See directory</a>
+        </div>
+        {% for person in suggested_people %}
+            {% if person.connection_state != 'self' and person.connection_state != 'connected' %}
+                <article class="list-card">
+                    <div class="card-head">
+                        <div>
+                            <h4>{{ person.name }}</h4>
+                            <small>@{{ person.username }}</small>
+                        </div>
+                        <span class="chip subtle">{{ person.project_count }} projects</span>
+                    </div>
+                    <p>{{ person.bio or 'Ready to collaborate on the next big build.' }}</p>
+                    <div class="tag-row">
+                        {% for tag in person.skills|tags %}
+                            <span class="tag">{{ tag }}</span>
+                        {% endfor %}
+                    </div>
+                    <div class="card-actions">
+                        {% if person.connection_state == 'incoming' %}
+                            <span class="chip">Requested you</span>
+                        {% elif person.connection_state == 'outgoing' %}
+                            <span class="chip subtle">Request sent</span>
+                        {% else %}
+                            <form method="post" action="{{ url_for('send_connection_request', user_id=person.id) }}">
+                                <button type="submit" class="btn btn-secondary">Connect</button>
+                            </form>
+                        {% endif %}
+                    </div>
+                </article>
+            {% endif %}
+        {% else %}
+            <p class="empty-state">More suggestions will appear as the community grows.</p>
+        {% endfor %}
+    </section>
+
+    <section class="surface stacked-card">
+        <div class="card-head">
+            <h2>Your opportunity applications</h2>
+            <a href="{{ url_for('opportunities') }}">Browse board</a>
+        </div>
+        {% for application in sent_applications %}
+            <article class="list-card">
+                <div class="card-head">
+                    <div>
+                        <h4>{{ application.opportunity_title }}</h4>
+                        <small>Posted by {{ application.owner_name }}</small>
+                    </div>
+                    <span class="chip subtle">{{ application.status|title }}</span>
+                </div>
+                <p>{{ application.message }}</p>
+            </article>
+        {% else %}
+            <p class="empty-state">You have not applied to any opportunities yet.</p>
         {% endfor %}
     </section>
 </div>
