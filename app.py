@@ -148,7 +148,7 @@ def get_local_chatbot_reply(message: str, user) -> str:
 
 def get_chatbot_reply(message: str, user) -> str:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    model_name = os.getenv("GEMINI_MODEL", "gemini-3-flash-preview").strip() or "gemini-3-flash-preview"
+    model_name ='gemini-2.5-flash' #os.getenv("GEMINI_MODEL", "gemini-3-flash-preview").strip() or "gemini-3-flash-preview"
     if not api_key:
         return get_local_chatbot_reply(message, user)
 
@@ -165,7 +165,7 @@ def get_chatbot_reply(message: str, user) -> str:
             config={
                 "system_instruction": get_chatbot_system_prompt(user),
                 "temperature": 0.4,
-                "max_output_tokens": 220,
+                "max_output_tokens": 501,
             },
         )
         text = getattr(response, "text", "") or ""
