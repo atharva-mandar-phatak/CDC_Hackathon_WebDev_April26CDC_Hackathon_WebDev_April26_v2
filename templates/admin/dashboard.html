@@ -27,16 +27,8 @@
         <p>Total opportunities</p>
     </article>
     <article class="stat-card">
-        <span>{{ stats.applications }}</span>
-        <p>Applications</p>
-    </article>
-    <article class="stat-card">
         <span>{{ stats.activities }}</span>
         <p>Feed events</p>
-    </article>
-    <article class="stat-card">
-        <span>{{ stats.connections }}</span>
-        <p>Network connections</p>
     </article>
 </section>
 
@@ -98,7 +90,7 @@
                     <div>
                         <strong>{{ opportunity.title }}</strong>
                         <p>{{ opportunity.author_name }} • {{ opportunity.category }}</p>
-                        <small>{{ opportunity.created_at|pretty_time }} • {{ opportunity.application_count }} applications</small>
+                        <small>{{ opportunity.created_at|pretty_time }}</small>
                     </div>
                     <form method="post" action="{{ url_for('admin_delete_opportunity', opportunity_id=opportunity.id) }}">
                         <button type="submit" class="btn btn-danger">Delete</button>

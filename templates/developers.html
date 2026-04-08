@@ -26,17 +26,6 @@
                 {% endif %}
             </div>
             <p>{{ developer.bio or 'No bio yet, but this developer is ready to collaborate.' }}</p>
-            <div class="network-state">
-                {% if developer.connection_state == 'self' %}
-                    <span class="chip subtle">Your profile</span>
-                {% elif developer.connection_state == 'connected' %}
-                    <span class="chip">Connected</span>
-                {% elif developer.connection_state == 'incoming' %}
-                    <span class="chip">Wants to connect</span>
-                {% elif developer.connection_state == 'outgoing' %}
-                    <span class="chip subtle">Request sent</span>
-                {% endif %}
-            </div>
             <div class="detail-block">
                 <strong>Skills</strong>
                 <div class="tag-row">
@@ -58,15 +47,6 @@
                 </div>
             </div>
             <small>{{ developer.project_count }} projects created • {{ developer.collaboration_count }} collaborations joined</small>
-            {% if developer.connection_state == 'none' %}
-                <form method="post" action="{{ url_for('send_connection_request', user_id=developer.id) }}">
-                    <button type="submit" class="btn btn-secondary full">Send connection request</button>
-                </form>
-            {% elif developer.connection_state == 'incoming' %}
-                <div class="card-actions">
-                    <a class="btn btn-primary" href="{{ url_for('connections') }}">Review request</a>
-                </div>
-            {% endif %}
         </article>
     {% else %}
         <article class="surface empty-card">
