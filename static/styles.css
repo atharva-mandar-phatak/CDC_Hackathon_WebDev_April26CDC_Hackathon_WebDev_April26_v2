@@ -737,6 +737,44 @@ select:focus {
     border: 1px solid rgba(24, 49, 61, 0.08);
 }
 
+.assistant-message-assistant ul {
+    margin: 0.5rem 0;
+    padding-left: 1.5rem;
+    list-style: disc;
+}
+
+.assistant-message-assistant li {
+    margin: 0.3rem 0;
+    display: list-item;
+}
+
+.assistant-message-assistant p {
+    margin: 0.5rem 0;
+}
+
+.assistant-message-assistant strong {
+    font-weight: 700;
+    color: var(--primary-dark);
+}
+
+.assistant-message-assistant em {
+    font-style: italic;
+    color: var(--secondary-dark);
+}
+
+[data-theme="dark"] .assistant-message-assistant {
+    background: var(--surface-strong);
+    border: 1px solid rgba(224, 230, 237, 0.08);
+}
+
+[data-theme="dark"] .assistant-message-assistant strong {
+    color: #ff8f57;
+}
+
+[data-theme="dark"] .assistant-message-assistant em {
+    color: #35b5ae;
+}
+
 .assistant-message-system {
     align-self: center;
     background: rgba(24, 49, 61, 0.06);

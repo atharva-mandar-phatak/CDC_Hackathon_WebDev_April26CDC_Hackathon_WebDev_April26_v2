@@ -6,7 +6,7 @@
     <title>{% block title %}BuildSpace{% endblock %}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
 </head>
 <body>
@@ -14,8 +14,8 @@
         <header class="site-header">
             <div class="container nav-wrap">
                 <a class="brand" href="{{ url_for('index') }}">
-                    <span class="brand-mark">B</span>
-                    <span>
+                    <span class="brand-mark" aria-hidden="true">B</span>
+                    <span class="brand-copy">
                         <strong>BuildSpace</strong>
                         <small>Developer collaboration platform</small>
                     </span>
@@ -59,7 +59,7 @@
 
         <footer class="site-footer">
             <div class="container footer-row">
-                <p>BuildSpace MVP for the hackathon. Python-first, understandable, and ready to demo.</p>
+                <p>BuildSpace MVP for the hackathon. Python-first, polished for demo, and designed around community.</p>
                 <p>Admin login: <code>admin / admin</code></p>
             </div>
         </footer>
@@ -143,10 +143,56 @@
                 }
             }
 
+            function parseMarkdown(text) {
+                // Escape HTML special characters first to prevent XSS
+                const escapeHtml = (str) => {
+                    const map = {
+                        "&": "&amp;",
+                        "<": "&lt;",
+                        ">": "&gt;",
+                        '"': "&quot;",
+                        "'": "&#39;",
+                    };
+                    return str.replace(/[&<>"']/g, (char) => map[char]);
+                };
+
+                let html = escapeHtml(text);
+
+                // Convert **bold** to <strong>bold</strong>
+                html = html.replace(/\*\*([^\*]+)\*\*/g, "<strong>$1</strong>");
+
+                // Convert *italic* to <em>italic</em>
+                html = html.replace(/\*([^\*]+)\*/g, "<em>$1</em>");
+
+                // Convert bullet points (• or -) to list items with proper closing tags
+                if (/^\s*[•\-]\s+/m.test(html)) {
+                    html = html.replace(/^\s*[•\-]\s+(.+)$/gm, "<li>$1</li>");
+                    html = "<ul>\n" + html + "\n</ul>";
+                }
+
+                // Convert double newlines to paragraph breaks
+                html = html.replace(/\n\n+/g, "</p><p>");
+                if (html.includes("</p>") || html.includes("<p>")) {
+                    html = "<p>" + html + "</p>";
+                }
+
+                // Convert single newlines to <br> (but not within lists or paragraphs already processed)
+                html = html.replace(/\n(?!<\/li>)/g, "<br>");
+
+                return html;
+            }
+
             function appendMessage(text, messageType) {
                 const message = document.createElement("div");
                 message.className = `assistant-message assistant-message-${messageType}`;
-                message.textContent = text;
+
+                // Use markdown parsing for assistant messages, plain text for others
+                if (messageType === "assistant") {
+                    message.innerHTML = parseMarkdown(text);
+                } else {
+                    message.textContent = text;
+                }
+
                 messages.appendChild(message);
                 messages.scrollTop = messages.scrollHeight;
             }
